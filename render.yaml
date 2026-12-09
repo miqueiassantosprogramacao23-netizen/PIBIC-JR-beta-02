@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: tutor-socratico-enem
+    runtime: node
+    plan: free
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DB_ENGINE
+        value: sqlite
+      - key: AI_PROVIDER
+        value: groq
+      - key: AI_MODEL
+        value: qwen/qwen3-32b
+      - key: GROQ_API_KEY
+        sync: false
+      - key: SHEETS_WEBHOOK_URL
+        sync: false
+      - key: SHEETS_WEBHOOK_SECRET
+        sync: false

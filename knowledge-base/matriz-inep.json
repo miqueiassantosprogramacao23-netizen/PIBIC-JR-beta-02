@@ -1,0 +1,141 @@
+{
+  "versao": "INEP-ENEM-Matriz-Oficial",
+  "formato": {
+    "genero": "Dissertativo-argumentativo em prosa",
+    "minimo_linhas_validas": 8,
+    "maximo_linhas": 30,
+    "paragrafos_recomendados": 4,
+    "estrutura_padrao": [
+      "Introdução: Repertório sociocultural legitimado + contextualização ao tema no Brasil + tese explícita com 2 eixos argumentativos.",
+      "Desenvolvimento 1: Tópico frasal retomando o 1º eixo + repertório produtivo + análise crítica de causas e consequências.",
+      "Desenvolvimento 2: Operador interparágrafo + tópico frasal retomando o 2º eixo + repertório produtivo + análise crítica.",
+      "Conclusão: Operador conclusivo + proposta de intervenção completa (5 elementos) + fechamento circular retomando o repertório inicial."
+    ]
+  },
+  "causas_nota_zero": [
+    {
+      "codigo": "Z01",
+      "nome": "Fuga total ao tema",
+      "descricao": "Abordar assunto completamente distinto da proposta oficial."
+    },
+    {
+      "codigo": "Z02",
+      "nome": "Não atendimento ao tipo textual",
+      "descricao": "Texto estruturado como poema, carta, narração ou outro gênero não dissertativo-argumentativo."
+    },
+    {
+      "codigo": "Z03",
+      "nome": "Texto insuficiente",
+      "descricao": "Redação com até 7 linhas escritas (desconsiderando linhas copiadas dos textos motivadores)."
+    },
+    {
+      "codigo": "Z04",
+      "nome": "Parte deliberadamente desconectada",
+      "descricao": "Desenhos, xingamentos, recados ao corretor ou trechos propositalmente sem nexo com o texto."
+    },
+    {
+      "codigo": "Z05",
+      "nome": "Cópia integral",
+      "descricao": "Cópia integral dos textos motivadores ou do caderno de questões (cópia parcial tem as linhas desconsideradas)."
+    },
+    {
+      "codigo": "Z06",
+      "nome": "Folha em branco",
+      "descricao": "Ausência de texto na folha definitiva de redação."
+    }
+  ],
+  "regra_direitos_humanos": "Propostas ou posicionamentos que firam os Direitos Humanos (incitação à violência, preconceito, discriminação, tortura ou apologia a crimes) zeram integralmente a Competência 5.",
+  "niveis_pontuacao": [0, 40, 80, 120, 160, 200],
+  "competencias": [
+    {
+      "id": "C1",
+      "nome": "Domínio da modalidade escrita formal da língua portuguesa",
+      "peso_maximo": 200,
+      "foco": "Estrutura sintática e desvios gramaticais/ortográficos/convenções da escrita.",
+      "criterio_200": "Estrutura sintática excelente (construções complexas bem articuladas e no máximo 1 falha sintática) E no máximo 2 desvios pontuais e não reincidentes em todo o texto.",
+      "criterio_160": "Boa estrutura sintática e poucos desvios, sem comprometer a compreensão.",
+      "erros_comuns": [
+        "C1_ORTOGRAFIA_ACENTUACAO",
+        "C1_PONTUACAO_VIRGULA",
+        "C1_CONCORDANCIA_VERBAL_NOMINAL",
+        "C1_REGENCIA_CRASE",
+        "C1_TRUNCAMENTO_JUSTAPOSICAO",
+        "C1_INFORMALIDADE_ORALIDADE"
+      ]
+    },
+    {
+      "id": "C2",
+      "nome": "Compreensão da proposta e aplicação de áreas do conhecimento",
+      "peso_maximo": 200,
+      "foco": "Abordagem integral do recorte temático, respeito ao gênero dissertativo-argumentativo e uso de repertório sociocultural externo.",
+      "criterio_200": "Desenvolvimento consistente de todas as palavras-chave do tema (sem tangenciar), estrutura dissertativa completa e repertório sociocultural legitimado, pertinente e produtivo.",
+      "criterio_160": "Desenvolvimento adequado do tema com bom repertório pertinente e produtivo, porém com menor articulação ou leve superficialidade em um recorte.",
+      "regra_repertorio_bolso": "Citações genéricas/coringa ('repertório de bolso') apenas mencionadas sem vínculo analítico com o argumento não são consideradas produtivas e impedem a nota 200.",
+      "erros_comuns": [
+        "C2_TANGENCIAMENTO_TEMA",
+        "C2_REPERTORIO_DE_BOLSO_NAO_PRODUTIVO",
+        "C2_REPERTORIO_NAO_LEGITIMADO",
+        "C2_USO_EXCESSIVO_TEXTOS_MOTIVADORES",
+        "C2_FALHA_ESTRUTURA_DISSERTATIVA"
+      ]
+    },
+    {
+      "id": "C3",
+      "nome": "Seleção, relação, organização e interpretação de argumentos (Projeto de Texto)",
+      "peso_maximo": 200,
+      "foco": "Projeto de texto estratégico, coerência, progressão argumentativa e defesa consistente da tese.",
+      "criterio_200": "Projeto de texto estratégico evidente (tese antecipa D1 e D2, que desenvolvem causas/consequências sem lacunas lógicas ou contradições).",
+      "criterio_160": "Bom projeto de texto e boa argumentação, com poucas falhas pontuais de desenvolvimento ou aprofundamento.",
+      "erros_comuns": [
+        "C3_TESE_AUSENTE_OU_VAGA",
+        "C3_QUEBRA_PROJETO_TEXTO",
+        "C3_ARGUMENTO_EXPOSITIVO_SEM_ANALISE",
+        "C3_LACUNA_CAUSA_CONSEQUENCIA",
+        "C3_CONTRADICAO_INTERNA"
+      ]
+    },
+    {
+      "id": "C4",
+      "nome": "Conhecimento dos mecanismos linguísticos de coesão textual",
+      "peso_maximo": 200,
+      "foco": "Coesão interparágrafos (operadores argumentativos) e intraparágrafo, além de coesão lexical sem repetições viciosas.",
+      "criterio_200": "Presença de pelo menos 2 operadores argumentativos interparágrafos (ex.: início do D2 e Conclusão) E pelo menos 1 elemento coesivo dentro de todos os parágrafos, com repertório variado e sem inadequações.",
+      "criterio_160": "Pelo menos 1 operador argumentativo interparágrafo e boa coesão interna, com raras repetições ou pequenas inadequações.",
+      "erros_comuns": [
+        "C4_MENOS_DE_2_OPERADORES_INTERPARAGRAFOS",
+        "C4_FALTA_COESAO_INTRAPARAGRAFO",
+        "C4_REPETICAO_LEXICAL_EXCESSIVA",
+        "C4_USO_INADEQUADO_CONECTIVO"
+      ]
+    },
+    {
+      "id": "C5",
+      "nome": "Elaboração de proposta de intervenção respeitando os Direitos Humanos",
+      "peso_maximo": 200,
+      "foco": "Solução concreta e articulada ao texto contendo os 5 elementos válidos e respeito aos Direitos Humanos.",
+      "elementos_obrigatorios": [
+        "Agente (quem executa)",
+        "Ação (o que será feito)",
+        "Meio/Modo (por meio de quê / como)",
+        "Efeito/Finalidade (para quê / objetivo)",
+        "Detalhamento (informação extra explicando agente, ação, meio ou efeito)"
+      ],
+      "tabela_elementos": {
+        "5": 200,
+        "4": 160,
+        "3": 120,
+        "2": 80,
+        "1": 40,
+        "0": 0
+      },
+      "erros_comuns": [
+        "C5_AUSENCIA_AGENTE_OU_GENERICO",
+        "C5_AUSENCIA_ACAO_CONCRETA",
+        "C5_AUSENCIA_MEIO_MODO",
+        "C5_AUSENCIA_EFEITO",
+        "C5_AUSENCIA_DETALHAMENTO",
+        "C5_DESRESPEITO_DIREITOS_HUMANOS"
+      ]
+    }
+  ]
+}

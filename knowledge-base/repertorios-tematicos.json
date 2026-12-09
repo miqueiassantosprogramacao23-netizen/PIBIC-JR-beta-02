@@ -1,0 +1,75 @@
+{
+  "aviso_pedagogico": "Repertórios só garantem 200 na Competência 2 quando são legitimados, pertinentes ao tema e produtivos (explicitamente conectados ao argumento).",
+  "eixos": [
+    {
+      "eixo": "Estado, Cidadania e Direitos",
+      "repertorios": [
+        {
+          "fonte": "Constituição Federal de 1988 (Art. 5º, 6º, 196 ou 205)",
+          "ideia_central": "Garante direitos fundamentais como igualdade, saúde, educação, moradia e assistência social.",
+          "como_tornar_produtivo": "Comparar a garantia constitucional teórica com a omissão estatal ou desigualdade prática no recorte do tema."
+        },
+        {
+          "fonte": "John Locke (Contratualismo)",
+          "ideia_central": "O Estado existe para assegurar os direitos naturais e o bem-estar coletivo dos cidadãos.",
+          "como_tornar_produtivo": "Demonstrar quebra do contrato social quando políticas públicas falham em proteger grupos vulneráveis."
+        },
+        {
+          "fonte": "Milton Santos (Cidadania Mutilada)",
+          "ideia_central": "Parcela da população não acessa plenamente direitos básicos, vivendo cidadania incompleta.",
+          "como_tornar_produtivo": "Relacionar à exclusão socioespacial, digital, educacional ou previdenciária no Brasil."
+        }
+      ]
+    },
+    {
+      "eixo": "Desigualdade, Racismo e Invisibilidade Social",
+      "repertorios": [
+        {
+          "fonte": "Djamila Ribeiro ('O que é lugar de fala?')",
+          "ideia_central": "O primeiro passo para solucionar um problema social é tirá-lo da invisibilidade.",
+          "como_tornar_produtivo": "Mostrar como o silenciamento midiático, escolar ou estatístico impede políticas eficazes."
+        },
+        {
+          "fonte": "Ailton Krenak ('Ideias para adiar o fim do mundo')",
+          "ideia_central": "Crítica à divisão social entre uma 'humanidade' privilegiada e uma 'subumanidade' marginalizada.",
+          "como_tornar_produtivo": "Analisar populações historicamente excluídas (negros, indígenas, periféricos, idosos)."
+        },
+        {
+          "fonte": "Lei nº 10.639/2003",
+          "ideia_central": "Torna obrigatório o ensino de história e cultura afro-brasileira e africana nas escolas.",
+          "como_tornar_produtivo": "Discutir o abismo entre a existência da lei e sua fiscalização/execução pedagógica."
+        }
+      ]
+    },
+    {
+      "eixo": "Trabalho, Envelhecimento e Dignidade Humana",
+      "repertorios": [
+        {
+          "fonte": "Simone de Beauvoir ('A Velhice')",
+          "ideia_central": "A sociedade capitalista oculta e marginaliza o envelhecimento ao associar valor humano apenas à produtividade.",
+          "como_tornar_produtivo": "Conectar ao etarismo, exclusão trabalhista e infantilização de pessoas idosas."
+        },
+        {
+          "fonte": "Estatuto da Pessoa Idosa (Lei nº 10.741/2003)",
+          "ideia_central": "Assegura prioridade absoluta, saúde, previdência e dignidade à população idosa.",
+          "como_tornar_produtivo": "Contrastar a proteção legal com a precariedade no SUS ou na renda na velhice."
+        }
+      ]
+    },
+    {
+      "eixo": "Cultura, Tecnologia e Educação",
+      "repertorios": [
+        {
+          "fonte": "Paulo Freire ('Pedagogia da Autonomia')",
+          "ideia_central": "A educação é instrumento de emancipação crítica e transformação da realidade social.",
+          "como_tornar_produtivo": "Apontar a escola como espaço essencial para formar cidadãos críticos contra desinformação ou preconceitos."
+        },
+        {
+          "fonte": "Byung-Chul Han ('Sociedade do Cansaço' / 'No Enxame')",
+          "ideia_central": "Hiperconectividade e autoexploração produzem exaustão psíquica e superficialidade no debate público.",
+          "como_tornar_produtivo": "Aplicar a temas sobre saúde mental, algoritmos, trabalho digital e redes sociais."
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tutor Socrático ENEM 1000 — IC Jr</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-badge">1000</div>
+      <div>
+        <h1>Tutor Socrático — Redação ENEM</h1>
+        <p>Avaliação Formativa (C1–C5) • Multi-IA • SQLite/MySQL + Google Sheets</p>
+      </div>
+    </div>
+    <div class="status-pills" id="statusPills">
+      <span class="pill pill-muted">Carregando status...</span>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab-btn active" data-tab="studio">Estúdio & Tutoria</button>
+    <button class="tab-btn" data-tab="library">Biblioteca Nota 1000</button>
+    <button class="tab-btn" data-tab="dashboard">Dashboard IC (Banco)</button>
+  </nav>
+
+  <main class="container">
+    <!-- ABA 1: ESTÚDIO -->
+    <section id="tab-studio" class="tab-panel active">
+      <div class="studio-grid">
+        <div class="card">
+          <div class="card-header">
+            <h2>Sua Redação</h2>
+            <div class="counter-group">
+              <span id="wordCounter" class="counter">0 palavras</span>
+              <span id="lineCounter" class="counter">0 / 30 linhas</span>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="field">
+              <label for="studentName">Nome do aluno</label>
+              <input id="studentName" type="text" placeholder="Ex.: Ana Beatriz" value="Estudante" />
+            </div>
+            <div class="field">
+              <label for="stageSelect">Etapa avaliada</label>
+              <select id="stageSelect">
+                <option value="completa">Redação Completa (4 parágrafos)</option>
+                <option value="introducao">Apenas Introdução</option>
+                <option value="desenvolvimento">Desenvolvimento (D1 / D2)</option>
+                <option value="conclusao">Conclusão (Proposta C5)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="providerSelect">Motor de IA</label>
+              <select id="providerSelect">
+                <option value="groq">Groq (Gratuito)</option>
+                <option value="gemini">Google Gemini</option>
+                <option value="openai">OpenAI</option>
+                <option value="local">IA Local (Ollama)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-row two-col">
+            <div class="field">
+              <label for="themeSelect">Tema ENEM de treino</label>
+              <select id="themeSelect">
+                <option value="">Tema personalizado (digitar ao lado)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="customTheme">Tema ativo</label>
+              <input id="customTheme" type="text" placeholder="Digite ou selecione um tema..." />
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="essayInput">Texto dissertativo-argumentativo (mín. 8 linhas no ENEM)</label>
+            <textarea
+              id="essayInput"
+              rows="14"
+              placeholder="Escreva ou cole sua redação aqui. O tutor socrático nunca entregará o texto pronto: ele vai fazer perguntas para você lapidar suas ideias até a nota 1000..."
+            ></textarea>
+          </div>
+
+          <div class="field">
+            <label for="questionInput">Dúvida específica para o tutor (opcional)</label>
+            <input
+              id="questionInput"
+              type="text"
+              placeholder="Ex.: Meu repertório está produtivo? Falta algum elemento na C5?"
+            />
+          </div>
+
+          <div class="actions">
+            <label class="checkbox-label">
+              <input id="sheetsToggle" type="checkbox" checked />
+              Registrar métricas na planilha (Webhook)
+            </label>
+            <div class="btn-group">
+              <button id="clearBtn" type="button" class="btn btn-secondary">Limpar</button>
+              <button id="analyzeBtn" type="button" class="btn btn-primary">Analisar com Tutor</button>
+            </div>
+          </div>
+          <p id="formNotice" class="notice hidden"></p>
+        </div>
+
+        <div class="results-col">
+          <div class="card">
+            <div class="card-header">
+              <h2>Tutoria Socrática</h2>
+              <span id="metaBadge" class="pill pill-muted">Aguardando envio</span>
+            </div>
+            <div id="feedbackBox" class="feedback-empty">
+              Envie um parágrafo, uma dúvida ou a redação completa para receber perguntas norteadoras e diagnóstico das 5 competências.
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2>Placar INEP Estimado</h2>
+              <span id="totalScoreBadge" class="score-total">--- / 1000</span>
+            </div>
+            <div id="competenciesBox" class="competencies-grid">
+              <div class="comp-item"><span>C1 Norma Culta</span><strong>-- / 200</strong></div>
+              <div class="comp-item"><span>C2 Tema e Repertório</span><strong>-- / 200</strong></div>
+              <div class="comp-item"><span>C3 Projeto de Texto</span><strong>-- / 200</strong></div>
+              <div class="comp-item"><span>C4 Coesão</span><strong>-- / 200</strong></div>
+              <div class="comp-item"><span>C5 Intervenção</span><strong>-- / 200</strong></div>
+            </div>
+            <div id="c5Checklist" class="c5-checklist hidden"></div>
+            <div id="errorsBox" class="errors-box"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ABA 2: BIBLIOTECA -->
+    <section id="tab-library" class="tab-panel">
+      <div class="library-grid">
+        <div class="card">
+          <h2>Matriz Oficial (C1–C5) & Causas de Nota Zero</h2>
+          <div id="matrizContainer">Carregando matriz...</div>
+        </div>
+        <div class="card">
+          <h2>Repertórios Legitimados & Conectivos C4</h2>
+          <div id="repertoriosContainer">Carregando repertórios...</div>
+        </div>
+      </div>
+      <div class="card mt-16">
+        <h2>Redações Reais Nota 1000 Dissecadas (2023, 2024 e 2025)</h2>
+        <div id="exemplosContainer">Carregando exemplos...</div>
+      </div>
+    </section>
+
+    <!-- ABA 3: DASHBOARD IC -->
+    <section id="tab-dashboard" class="tab-panel">
+      <div class="card">
+        <div class="card-header">
+          <h2>Painel de Métricas da Pesquisa (MySQL)</h2>
+          <button id="refreshDashboardBtn" type="button" class="btn btn-secondary">Atualizar Dados</button>
+        </div>
+        <div id="dashboardNotice" class="notice hidden"></div>
+        <div id="dashboardSummary" class="kpi-grid"></div>
+        <div class="dashboard-split">
+          <div>
+            <h3>Erros Mais Recorrentes</h3>
+            <div id="topErrorsList"></div>
+          </div>
+          <div>
+            <h3>Últimas Avaliações Registradas</h3>
+            <div id="recentEvaluationsList"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,66 @@
+{
+  "interparagrafos": {
+    "desenvolvimento_1": [
+      "Em primeira análise",
+      "Sob essa ótica",
+      "Em primeiro plano",
+      "A princípio",
+      "Nesse sentido"
+    ],
+    "desenvolvimento_2_adicao": [
+      "Ademais",
+      "Outrossim",
+      "Além disso",
+      "Soma-se a isso o fato de que",
+      "Em segunda análise"
+    ],
+    "desenvolvimento_2_oposicao": [
+      "Em contrapartida",
+      "Entretanto",
+      "Todavia",
+      "Por outro lado"
+    ],
+    "conclusao": [
+      "Portanto",
+      "Depreende-se, portanto, que",
+      "Diante do exposto",
+      "Infere-se, portanto, que",
+      "Logo"
+    ]
+  },
+  "intraparagrafos": {
+    "explicacao_causa": [
+      "uma vez que",
+      "haja vista que",
+      "visto que",
+      "em razão de",
+      "sob a ótica de"
+    ],
+    "consequencia": [
+      "consequentemente",
+      "em decorrência disso",
+      "desse modo",
+      "dessa forma",
+      "por conseguinte"
+    ],
+    "ressalva_contraste": [
+      "contudo",
+      "entretanto",
+      "no entanto",
+      "embora",
+      "apesar de"
+    ],
+    "retomada_referencial": [
+      "tal problemática",
+      "essa perspectiva",
+      "esse cenário",
+      "tal premissa",
+      "essa dinâmica"
+    ]
+  },
+  "alertas_c4": [
+    "Evite iniciar parágrafos apenas com expressões sem valor argumentativo claro (ex.: 'Atualmente', 'Hoje em dia') sem articulá-las ao parágrafo anterior.",
+    "Não repita o mesmo conectivo em dois parágrafos consecutivos ou duas vezes no mesmo período.",
+    "Garanta ao menos 1 elemento coesivo explícito dentro de cada um dos 4 parágrafos."
+  ]
+}
