@@ -31,6 +31,7 @@ const els = {
   repertoriosContainer: document.getElementById('repertoriosContainer'),
   exemplosContainer: document.getElementById('exemplosContainer'),
   refreshDashboardBtn: document.getElementById('refreshDashboardBtn'),
+  testWebhookBtn: document.getElementById('testWebhookBtn'),
   dashboardNotice: document.getElementById('dashboardNotice'),
   dashboardSummary: document.getElementById('dashboardSummary'),
   topErrorsList: document.getElementById('topErrorsList'),
@@ -334,9 +335,28 @@ async function loadDashboard() {
             )
             .join('')}</tbody>
         </table></div>`
-      : '<p class="feedback-empty">Nenhuma avaliação gravada no MySQL.</p>';
+      : '<p class="feedback-empty">Nenhuma avaliação gravada ainda.</p>';
   } catch (error) {
     showNotice(els.dashboardNotice, error.message);
+  }
+}
+
+async function handleTestWebhook() {
+  els.testWebhookBtn.disabled = true;
+  els.testWebhookBtn.textContent = 'Testando...';
+  try {
+    const res = await fetch('/api/metrics/test-webhook', { method: 'POST' });
+    const data = await res.json();
+    if (res.ok && data.status === 'sent') {
+      showNotice(els.dashboardNotice, 'Sucesso! Linha de teste gravada na aba Avaliacoes da sua planilha Google Sheets.');
+    } else {
+      showNotice(els.dashboardNotice, data.reason || data.error || 'Falha ao enviar para o Google Sheets.');
+    }
+  } catch (error) {
+    showNotice(els.dashboardNotice, error.message);
+  } finally {
+    els.testWebhookBtn.disabled = false;
+    els.testWebhookBtn.textContent = 'Testar Webhook Sheets';
   }
 }
 
@@ -369,6 +389,7 @@ els.clearBtn.addEventListener('click', () => {
 });
 els.analyzeBtn.addEventListener('click', handleAnalyze);
 els.refreshDashboardBtn.addEventListener('click', loadDashboard);
+els.testWebhookBtn.addEventListener('click', handleTestWebhook);
 
 // Inicialização
 updateCounters();

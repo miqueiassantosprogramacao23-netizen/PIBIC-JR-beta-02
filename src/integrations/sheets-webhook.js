@@ -11,13 +11,29 @@ export async function dispatchSheetsWebhook(webhookConfig, payload) {
         secret: webhookConfig.secret || '',
         ...payload
       }),
-      signal: AbortSignal.timeout(10000)
+      signal: AbortSignal.timeout(12000)
     });
+
+    const rawBody = await response.text();
+    let parsed = null;
+    try {
+      parsed = JSON.parse(rawBody);
+    } catch {
+      parsed = null;
+    }
 
     if (!response.ok) {
       return {
         status: 'failed',
         error: `Webhook retornou HTTP ${response.status}`
+      };
+    }
+
+    // Google Apps Script retorna HTTP 200 mesmo quando o segredo falha ({ ok: false, error: ... })
+    if (parsed && parsed.ok === false) {
+      return {
+        status: 'failed',
+        error: parsed.error || 'Erro retornado pelo Google Apps Script'
       };
     }
 

@@ -51,7 +51,7 @@ export function createApp(config) {
   app.use('/api', createHealthRouter({ config, dbAdapter }));
   app.use('/api/knowledge', createKnowledgeRouter({ repository }));
   app.use('/api/tutor', aiLimiter, createTutorRouter({ config, repository }));
-  app.use('/api/metrics', createMetricsRouter({ repository }));
+  app.use('/api/metrics', createMetricsRouter({ repository, config }));
 
   app.use(express.static(PUBLIC_DIR));
 

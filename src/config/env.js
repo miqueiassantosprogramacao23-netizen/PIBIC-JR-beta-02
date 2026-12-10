@@ -34,7 +34,7 @@ export function getConfig(env = process.env) {
       groq: {
         apiKey: env.GROQ_API_KEY || '',
         baseUrl: (env.GROQ_BASE_URL || 'https://api.groq.com/openai/v1').replace(/\/+$/, ''),
-        defaultModel: 'qwen/qwen3-32b'
+        defaultModel: 'qwen/qwen3.8-27b'
       },
       openai: {
         apiKey: env.OPENAI_API_KEY || '',

@@ -41,7 +41,7 @@ Por padrão (`DB_ENGINE=sqlite`), o sistema cria automaticamente o banco em `dat
 ## 3. Como Trocar de API de IA a Qualquer Momento
 
 Basta alterar `AI_PROVIDER` no `.env` (ou escolher na interface):
-- **Groq (padrão gratuito):** `AI_PROVIDER=groq`, `AI_MODEL=qwen/qwen3-32b`, `GROQ_API_KEY=...`
+- **Groq (padrão gratuito):** `AI_PROVIDER=groq`, `AI_MODEL=qwen/qwen3.8-27b`, `GROQ_API_KEY=...`
 - **Google Gemini:** `AI_PROVIDER=gemini`, `GEMINI_MODEL=gemini-2.5-flash`, `GEMINI_API_KEY=...`
 - **OpenAI:** `AI_PROVIDER=openai`, `AI_MODEL=gpt-4o-mini`, `OPENAI_API_KEY=...`
 - **IA Local (Ollama):** `AI_PROVIDER=local`, `LOCAL_AI_BASE_URL=http://localhost:11434/v1`, `LOCAL_AI_MODEL=qwen2.5:7b`

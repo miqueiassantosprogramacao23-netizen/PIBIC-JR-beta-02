@@ -14,7 +14,7 @@ services:
       - key: AI_PROVIDER
         value: groq
       - key: AI_MODEL
-        value: qwen/qwen3-32b
+        value: qwen/qwen3.8-27b
       - key: GROQ_API_KEY
         sync: false
       - key: SHEETS_WEBHOOK_URL

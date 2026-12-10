@@ -160,8 +160,11 @@
     <section id="tab-dashboard" class="tab-panel">
       <div class="card">
         <div class="card-header">
-          <h2>Painel de Métricas da Pesquisa (MySQL)</h2>
-          <button id="refreshDashboardBtn" type="button" class="btn btn-secondary">Atualizar Dados</button>
+          <h2>Painel de Métricas da Pesquisa</h2>
+          <div class="btn-group">
+            <button id="testWebhookBtn" type="button" class="btn btn-secondary">Testar Webhook Sheets</button>
+            <button id="refreshDashboardBtn" type="button" class="btn btn-secondary">Atualizar Dados</button>
+          </div>
         </div>
         <div id="dashboardNotice" class="notice hidden"></div>
         <div id="dashboardSummary" class="kpi-grid"></div>
