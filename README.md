@@ -67,3 +67,27 @@ Basta alterar `AI_PROVIDER` no `.env` (ou escolher na interface):
 3. O servidor escuta explicitamente em `0.0.0.0` na porta definida por `PORT` (o Render injeta `PORT=10000`), e o health check usa `GET /api/health`.
    - Se o deploy ficar em **Timed out** mesmo com o app nos logs, confira se o serviço está usando o `PORT` do ambiente e o caminho de health check `/api/health`.
 4. **Importante sobre o MySQL no Render:** o Render não consegue acessar o MySQL rodando no seu PC (`localhost`). Para produção online, conecte `DATABASE_URL` a um MySQL gratuito na nuvem (como Aiven ou TiDB Cloud) e conecte seu **MySQL Workbench** nesse mesmo host remoto.
+
+---
+
+## 5. E-mail de verificação e segurança de login
+
+O cadastro exige confirmação de e-mail por código de 6 dígitos. Para o código **chegar de verdade** em produção, configure um provedor de e-mail no Render (Environment) ou no `.env` local. O sistema detecta automaticamente nesta ordem: **Resend → Brevo → SMTP** (ou force com `EMAIL_PROVIDER`).
+
+| Opção | Variáveis | Observação |
+| --- | --- | --- |
+| Resend | `RESEND_API_KEY`, `EMAIL_FROM` | Verifique um domínio no Resend; para testes, `onboarding@resend.dev` só envia para o e-mail da conta. |
+| Brevo | `BREVO_API_KEY`, `EMAIL_FROM` | Verifique o remetente em Senders & IP. |
+| SMTP | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS` | Ex.: Gmail `smtp.gmail.com:587` com **senha de app** (não use a senha normal). |
+
+- Em **produção**, sem provedor configurado o cadastro retorna erro claro (`EMAIL_NOT_CONFIGURED`) em vez de criar uma conta que nunca poderá ser verificada. O endpoint `GET /api/health` mostra `email.configured` e `email.provider`.
+- Em **desenvolvimento**, o código aparece na tela (`devCode`) quando não há provedor configurado.
+
+Proteções de login implementadas:
+
+- Hash de senha/códigos com **scrypt** + salt e comparação em tempo constante.
+- Bloqueio temporário por conta após **5 tentativas de senha erradas** (15 min), com resposta genérica e tempo de resposta equalizado para usuários inexistentes.
+- Limite de **5 tentativas** para códigos de verificação/recuperação; reenvio com cooldown de 60 s.
+- Rate limiting por IP em login, cadastro, verificação e recuperação de senha.
+- Sessão em cookie **HttpOnly**, `SameSite=Lax`, `Secure` em produção, com expiração de 7 dias e `Cache-Control: no-store` nas rotas de autenticação.
+- Códigos de verificação e recuperação são de uso único (limpos após o sucesso) e expiram em 15 minutos.

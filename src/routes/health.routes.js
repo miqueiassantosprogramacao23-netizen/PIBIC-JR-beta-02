@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { listProvidersStatus } from '../ai/provider-factory.js';
+import { getEmailStatus } from '../services/email.service.js';
 
 export function createHealthRouter({ config, dbAdapter }) {
   const router = Router();
@@ -32,6 +33,7 @@ export function createHealthRouter({ config, dbAdapter }) {
       webhook: {
         configured: Boolean(config.webhook.url)
       },
+      email: getEmailStatus(config),
       timestamp: new Date().toISOString()
     });
   });

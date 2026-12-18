@@ -17,26 +17,81 @@ export class EssayRepository {
     return rows;
   }
 
-  async createUser({ username, passwordHash, displayName, level = 'iniciante', role = 'student' }) {
+  async createUser({
+    username,
+    email = null,
+    passwordHash,
+    displayName,
+    level = 'iniciante',
+    role = 'student',
+    emailVerified = false,
+    verificationCodeHash = null,
+    verificationExpiresAt = null
+  }) {
     const id = randomUUID();
     await this.pool.query(
-      `INSERT INTO users (id, username, password_hash, display_name, level, role)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-      [id, username, passwordHash, displayName || username, level, role]
+      `INSERT INTO users (
+        id, username, email, email_verified, verification_code_hash, verification_expires_at,
+        password_hash, display_name, level, role
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        username,
+        email || null,
+        emailVerified ? 1 : 0,
+        verificationCodeHash,
+        verificationExpiresAt,
+        passwordHash,
+        displayName || username,
+        level,
+        role
+      ]
     );
-    return { id, username, displayName: displayName || username, level, role };
+    return {
+      id,
+      username,
+      email,
+      emailVerified: Boolean(emailVerified),
+      displayName: displayName || username,
+      level,
+      role
+    };
   }
 
   async findUserByUsername(username) {
     const [rows] = await this.pool.query(
-      'SELECT id, username, password_hash, display_name, level, role FROM users WHERE username = ?',
+      `SELECT id, username, email, email_verified, verification_code_hash, verification_expires_at,
+              reset_code_hash, reset_expires_at, password_hash, display_name, level, role
+       FROM users WHERE username = ?`,
       [username]
     );
     const row = rows[0];
     if (!row) return null;
+    return this.mapUserRow(row);
+  }
+
+  async findUserByEmail(email) {
+    const [rows] = await this.pool.query(
+      `SELECT id, username, email, email_verified, verification_code_hash, verification_expires_at,
+              reset_code_hash, reset_expires_at, password_hash, display_name, level, role
+       FROM users WHERE email = ?`,
+      [email]
+    );
+    const row = rows[0];
+    if (!row) return null;
+    return this.mapUserRow(row);
+  }
+
+  mapUserRow(row) {
     return {
       id: row.id,
       username: row.username,
+      email: row.email,
+      emailVerified: Boolean(row.email_verified),
+      verificationCodeHash: row.verification_code_hash,
+      verificationExpiresAt: row.verification_expires_at !== null ? Number(row.verification_expires_at) : null,
+      resetCodeHash: row.reset_code_hash,
+      resetExpiresAt: row.reset_expires_at !== null ? Number(row.reset_expires_at) : null,
       passwordHash: row.password_hash,
       displayName: row.display_name,
       level: row.level,
@@ -46,7 +101,7 @@ export class EssayRepository {
 
   async findUserById(id) {
     const [rows] = await this.pool.query(
-      'SELECT id, username, display_name, level, role FROM users WHERE id = ?',
+      'SELECT id, username, email, email_verified, display_name, level, role FROM users WHERE id = ?',
       [id]
     );
     const row = rows[0];
@@ -54,10 +109,44 @@ export class EssayRepository {
     return {
       id: row.id,
       username: row.username,
+      email: row.email,
+      emailVerified: Boolean(row.email_verified),
       displayName: row.display_name,
       level: row.level,
       role: row.role
     };
+  }
+
+  async setVerificationCode(userId, codeHash, expiresAt) {
+    await this.pool.query(
+      'UPDATE users SET verification_code_hash = ?, verification_expires_at = ? WHERE id = ?',
+      [codeHash, expiresAt, userId]
+    );
+  }
+
+  async markEmailVerified(userId) {
+    await this.pool.query(
+      'UPDATE users SET email_verified = 1, verification_code_hash = NULL, verification_expires_at = NULL WHERE id = ?',
+      [userId]
+    );
+  }
+
+  async deleteUserById(userId) {
+    await this.pool.query('DELETE FROM users WHERE id = ?', [userId]);
+  }
+
+  async setResetCode(userId, codeHash, expiresAt) {
+    await this.pool.query(
+      'UPDATE users SET reset_code_hash = ?, reset_expires_at = ? WHERE id = ?',
+      [codeHash, expiresAt, userId]
+    );
+  }
+
+  async updatePassword(userId, passwordHash) {
+    await this.pool.query(
+      'UPDATE users SET password_hash = ?, reset_code_hash = NULL, reset_expires_at = NULL WHERE id = ?',
+      [passwordHash, userId]
+    );
   }
 
   async ensureSession({ sessionId, userId = null, studentName, themeId, customTheme, aiProvider, aiModel }) {

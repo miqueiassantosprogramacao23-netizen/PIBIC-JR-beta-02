@@ -138,3 +138,255 @@ test('Fluxo completo: register -> verify-email -> login -> recovery -> metrics p
     await app.locals.dbAdapter.close();
   }
 });
+
+function postJson(baseUrl, path, body, headers = {}) {
+  return fetch(`${baseUrl}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify(body)
+  });
+}
+
+test('Em produção sem provedor de e-mail, cadastro/reenvio/recuperação retornam 503 claro', async () => {
+  const config = getConfig({
+    NODE_ENV: 'production',
+    DB_ENGINE: 'sqlite',
+    SQLITE_PATH: ':memory:',
+    AUTH_SECRET: 'prod-sem-email'
+  });
+  const app = createApp(config);
+  const server = app.listen(0);
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const reg = await postJson(baseUrl, '/api/auth/register', {
+      username: 'sem.mail',
+      email: 'sem.mail@example.com',
+      password: 'Password1!'
+    });
+    assert.equal(reg.status, 503);
+    const regJson = await reg.json();
+    assert.equal(regJson.code, 'EMAIL_NOT_CONFIGURED');
+
+    const resend = await postJson(baseUrl, '/api/auth/resend-verification', {
+      email: 'sem.mail@example.com'
+    });
+    assert.equal(resend.status, 503);
+
+    const forgot = await postJson(baseUrl, '/api/auth/forgot-password', {
+      email: 'sem.mail@example.com'
+    });
+    assert.equal(forgot.status, 503);
+
+    const health = await (await fetch(`${baseUrl}/api/health`)).json();
+    assert.equal(health.email.configured, false);
+    assert.equal(health.email.provider, null);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await app.locals.dbAdapter.close();
+  }
+});
+
+test('Em produção com Resend: código chega por e-mail, verifica conta, recupera senha e cookie é Secure', async () => {
+  const config = getConfig({
+    NODE_ENV: 'production',
+    DB_ENGINE: 'sqlite',
+    SQLITE_PATH: ':memory:',
+    AUTH_SECRET: 'prod-com-email',
+    RESEND_API_KEY: 're_test',
+    EMAIL_FROM: 'Tutor ENEM <no-reply@exemplo.com>'
+  });
+  const app = createApp(config);
+  const server = app.listen(0);
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const originalFetch = globalThis.fetch;
+  const sentEmails = [];
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes('api.resend.com')) {
+      sentEmails.push({ url: String(url), body: JSON.parse(init.body) });
+      return new Response(JSON.stringify({ id: `email_${sentEmails.length}` }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+    return originalFetch(url, init);
+  };
+  try {
+    const reg = await postJson(baseUrl, '/api/auth/register', {
+      username: 'bia.2026',
+      email: 'bia@example.com',
+      password: 'Password1!',
+      displayName: 'Bia'
+    });
+    assert.equal(reg.status, 201);
+    const regJson = await reg.json();
+    assert.equal(regJson.requiresVerification, true);
+    assert.equal(regJson.emailSent, true);
+    assert.equal(regJson.devCode, undefined);
+    assert.equal(sentEmails.length, 1);
+    assert.deepEqual(sentEmails[0].body.to, ['bia@example.com']);
+    const verifyCode = sentEmails[0].body.text.match(/Seu código de verificação é: (\d{6})/)[1];
+
+    const blocked = await postJson(baseUrl, '/api/auth/login', {
+      username: 'bia@example.com',
+      password: 'Password1!'
+    });
+    assert.equal(blocked.status, 403);
+    assert.equal((await blocked.json()).code, 'EMAIL_NOT_VERIFIED');
+
+    const verify = await postJson(baseUrl, '/api/auth/verify-email', {
+      email: 'bia@example.com',
+      code: verifyCode
+    });
+    assert.equal(verify.status, 200);
+    const cookie = verify.headers.get('set-cookie');
+    assert.match(cookie, /tutor_session=/);
+    assert.match(cookie, /HttpOnly/i);
+    assert.match(cookie, /SameSite=Lax/i);
+    assert.match(cookie, /Secure/i);
+
+    const forgot = await postJson(baseUrl, '/api/auth/forgot-password', {
+      email: 'bia@example.com'
+    });
+    assert.equal(forgot.status, 200);
+    const forgotJson = await forgot.json();
+    assert.equal(forgotJson.emailSent, true);
+    assert.equal(sentEmails.length, 2);
+    assert.deepEqual(sentEmails[1].body.to, ['bia@example.com']);
+    const resetCode = sentEmails[1].body.text.match(/redefinir a senha é: (\d{6})/)[1];
+
+    const reset = await postJson(baseUrl, '/api/auth/reset-password', {
+      email: 'bia@example.com',
+      code: resetCode,
+      newPassword: 'NewPassword2@'
+    });
+    assert.equal(reset.status, 200);
+
+    const loginOld = await postJson(baseUrl, '/api/auth/login', {
+      username: 'bia@example.com',
+      password: 'Password1!'
+    });
+    assert.equal(loginOld.status, 401);
+
+    const loginNew = await postJson(baseUrl, '/api/auth/login', {
+      username: 'bia@example.com',
+      password: 'NewPassword2@'
+    });
+    assert.equal(loginNew.status, 200);
+
+    const health = await (await fetch(`${baseUrl}/api/health`)).json();
+    assert.equal(health.email.configured, true);
+    assert.equal(health.email.provider, 'resend');
+  } finally {
+    globalThis.fetch = originalFetch;
+    await new Promise((resolve) => server.close(resolve));
+    await app.locals.dbAdapter.close();
+  }
+});
+
+test('Proteções de login: lockout após 5 erros, limite de código, cooldown de reenvio e rollback se e-mail falhar', async () => {
+  const config = getConfig({
+    NODE_ENV: 'production',
+    DB_ENGINE: 'sqlite',
+    SQLITE_PATH: ':memory:',
+    AUTH_SECRET: 'prod-protecoes',
+    RESEND_API_KEY: 're_test',
+    EMAIL_FROM: 'Tutor ENEM <no-reply@exemplo.com>'
+  });
+  const app = createApp(config);
+  const server = app.listen(0);
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const originalFetch = globalThis.fetch;
+  const sentEmails = [];
+  let failNext = false;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes('api.resend.com')) {
+      if (failNext) {
+        return new Response(JSON.stringify({ message: 'Service unavailable' }), {
+          status: 503,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      sentEmails.push({ body: JSON.parse(init.body) });
+      return new Response(JSON.stringify({ id: 'ok' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+    return originalFetch(url, init);
+  };
+  try {
+    // 1. Falha no envio não deixa conta órfã
+    failNext = true;
+    const failedReg = await postJson(baseUrl, '/api/auth/register', {
+      username: 'carlos',
+      email: 'carlos@example.com',
+      password: 'Password1!'
+    });
+    assert.equal(failedReg.status, 502);
+    assert.equal((await failedReg.json()).code, 'EMAIL_SEND_FAILED');
+    failNext = false;
+    const retryReg = await postJson(baseUrl, '/api/auth/register', {
+      username: 'carlos',
+      email: 'carlos@example.com',
+      password: 'Password1!'
+    });
+    assert.equal(retryReg.status, 201);
+    assert.equal(sentEmails.length, 1);
+
+    // 2. Reenvio imediato respeita cooldown de 60s
+    const resendNow = await postJson(baseUrl, '/api/auth/resend-verification', {
+      email: 'carlos@example.com'
+    });
+    assert.equal(resendNow.status, 429);
+    const resendJson = await resendNow.json();
+    assert.equal(resendJson.code, 'RESEND_COOLDOWN');
+    assert.ok(resendJson.retryAfterSeconds > 0);
+
+    // 3. Verifica corretamente (usando o código do e-mail) e testa lockout de senha
+    const verifyCode = sentEmails[0].body.text.match(/Seu código de verificação é: (\d{6})/)[1];
+    const verify = await postJson(baseUrl, '/api/auth/verify-email', {
+      email: 'carlos@example.com',
+      code: verifyCode
+    });
+    assert.equal(verify.status, 200);
+
+    for (let i = 0; i < 5; i += 1) {
+      const wrongLogin = await postJson(baseUrl, '/api/auth/login', {
+        username: 'carlos',
+        password: 'Errada1!'
+      });
+      assert.equal(wrongLogin.status, 401);
+    }
+    const lockedLogin = await postJson(baseUrl, '/api/auth/login', {
+      username: 'carlos',
+      password: 'Password1!'
+    });
+    assert.equal(lockedLogin.status, 429);
+    assert.equal((await lockedLogin.json()).code, 'LOGIN_LOCKED');
+
+    // 4. Código de verificação errado 5x bloqueia tentativas (outra conta)
+    const dianaReg = await postJson(baseUrl, '/api/auth/register', {
+      username: 'diana',
+      email: 'diana@example.com',
+      password: 'Password1!'
+    });
+    assert.equal(dianaReg.status, 201);
+    for (let i = 0; i < 5; i += 1) {
+      const wrong = await postJson(baseUrl, '/api/auth/verify-email', {
+        email: 'diana@example.com',
+        code: '000000'
+      });
+      assert.equal(wrong.status, 400);
+    }
+    const lockedVerify = await postJson(baseUrl, '/api/auth/verify-email', {
+      email: 'diana@example.com',
+      code: '000000'
+    });
+    assert.equal(lockedVerify.status, 429);
+    assert.equal((await lockedVerify.json()).code, 'VERIFY_LOCKED');
+  } finally {
+    globalThis.fetch = originalFetch;
+    await new Promise((resolve) => server.close(resolve));
+    await app.locals.dbAdapter.close();
+  }
+});

@@ -459,20 +459,59 @@ function initWelcome() {
   });
 
   let pendingVerifyEmail = '';
-  const showVerifyBox = (email, devCode) => {
+  let resendTimer = null;
+  const startResendCooldown = (seconds = 60) => {
+    const btn = $('resendCodeBtn');
+    let left = Math.max(1, Math.ceil(seconds));
+    clearInterval(resendTimer);
+    btn.disabled = true;
+    btn.textContent = `Reenviar (${left}s)`;
+    resendTimer = setInterval(() => {
+      left -= 1;
+      if (left <= 0) {
+        clearInterval(resendTimer);
+        btn.disabled = false;
+        btn.textContent = 'Reenviar';
+      } else {
+        btn.textContent = `Reenviar (${left}s)`;
+      }
+    }, 1000);
+  };
+
+  const showVerifyBox = (email, devCode, { emailSent = true, intro } = {}) => {
     pendingVerifyEmail = email;
     $('welcomeForm').classList.add('hidden');
     $('verifyEmailBox').classList.remove('hidden');
     $('verifyEmailTarget').textContent = email;
-    if (devCode) {
-      $('verifyError').textContent = `Código de verificação (dev): ${devCode}`;
-      $('verifyError').classList.remove('hidden');
+    const introEl = $('verifyIntro');
+    if (introEl) {
+      const base = intro || (emailSent
+        ? 'Enviamos um código de 6 dígitos para o endereço abaixo. Confira também a caixa de spam.'
+        : 'Digite o código de 6 dígitos enviado para o endereço abaixo ou clique em Reenviar.');
+      introEl.dataset.base = base;
+      introEl.innerHTML = `${base.replace(/</g, '&lt;')} <strong id="verifyEmailTarget"></strong>`;
+      $('verifyEmailTarget').textContent = email;
     }
+    const errEl = $('verifyError');
+    errEl.classList.add('hidden');
+    if (devCode) {
+      errEl.textContent = `Código de verificação (dev): ${devCode}`;
+      errEl.classList.remove('hidden');
+    }
+    if (emailSent) startResendCooldown(60);
+    $('verifyCodeInput').focus();
   };
 
   $('verifyCodeBtn').addEventListener('click', async () => {
     const code = $('verifyCodeInput').value.trim();
     const errEl = $('verifyError');
+    const btn = $('verifyCodeBtn');
+    if (!/^\d{6}$/.test(code)) {
+      errEl.textContent = 'Digite o código de 6 dígitos enviado por e-mail.';
+      errEl.classList.remove('hidden');
+      return;
+    }
+    btn.disabled = true;
     try {
       const data = await api.verifyEmail({ email: pendingVerifyEmail, code });
       state.profile = {
@@ -483,22 +522,36 @@ function initWelcome() {
         createdAt: new Date().toISOString()
       };
       persist();
+      clearInterval(resendTimer);
       enterApp();
     } catch (err) {
       errEl.textContent = err.message || 'Código inválido.';
       errEl.classList.remove('hidden');
+    } finally {
+      btn.disabled = false;
     }
   });
 
   $('resendCodeBtn').addEventListener('click', async () => {
     const errEl = $('verifyError');
+    const btn = $('resendCodeBtn');
+    btn.disabled = true;
     try {
       const res = await api.resendVerification({ email: pendingVerifyEmail });
-      errEl.textContent = res.devCode ? `Novo código (dev): ${res.devCode}` : 'Novo código enviado.';
+      const devMessage = res.devCode ? `Novo código (dev): ${res.devCode}` : '';
+      errEl.textContent = [devMessage, res.message || 'Se o e-mail estiver cadastrado e não verificado, enviamos um novo código.']
+        .filter(Boolean)
+        .join(' ');
       errEl.classList.remove('hidden');
+      startResendCooldown(60);
     } catch (err) {
       errEl.textContent = err.message;
       errEl.classList.remove('hidden');
+      if (err.data?.retryAfterSeconds) {
+        startResendCooldown(err.data.retryAfterSeconds);
+      } else {
+        btn.disabled = false;
+      }
     }
   });
 
@@ -514,14 +567,25 @@ function initWelcome() {
   $('sendRecoveryBtn').addEventListener('click', async () => {
     const email = $('recoveryEmailInput').value.trim();
     const msgEl = $('recoveryMsg');
+    const btn = $('sendRecoveryBtn');
+    if (!email) {
+      msgEl.textContent = 'Informe o e-mail cadastrado.';
+      msgEl.classList.remove('hidden');
+      return;
+    }
+    btn.disabled = true;
     try {
       const res = await api.forgotPassword({ email });
       $('recoveryResetFields').classList.remove('hidden');
-      msgEl.textContent = res.devCode ? `Código de recuperação (dev): ${res.devCode}` : 'Se o e-mail existir, enviamos o código.';
+      msgEl.textContent = res.devCode
+        ? `Código de recuperação (dev): ${res.devCode}`
+        : res.message || 'Se o e-mail existir, enviamos o código. Confira também a caixa de spam.';
       msgEl.classList.remove('hidden');
     } catch (err) {
       msgEl.textContent = err.message;
       msgEl.classList.remove('hidden');
+    } finally {
+      btn.disabled = false;
     }
   });
   $('confirmRecoveryBtn').addEventListener('click', async () => {
@@ -529,13 +593,24 @@ function initWelcome() {
     const code = $('recoveryCodeInput').value.trim();
     const newPassword = $('recoveryNewPassInput').value;
     const msgEl = $('recoveryMsg');
+    const btn = $('confirmRecoveryBtn');
+    if (!/^\d{6}$/.test(code)) {
+      msgEl.textContent = 'Digite o código de 6 dígitos enviado por e-mail.';
+      msgEl.classList.remove('hidden');
+      return;
+    }
+    btn.disabled = true;
     try {
       await api.resetPassword({ email, code, newPassword });
-      msgEl.textContent = 'Senha redefinida com sucesso! Volte ao login.';
+      msgEl.textContent = 'Senha redefinida com sucesso! Volte ao login e entre com a nova senha.';
       msgEl.classList.remove('hidden');
+      $('recoveryCodeInput').value = '';
+      $('recoveryNewPassInput').value = '';
     } catch (err) {
       msgEl.textContent = err.message;
       msgEl.classList.remove('hidden');
+    } finally {
+      btn.disabled = false;
     }
   });
 
@@ -565,7 +640,10 @@ function initWelcome() {
       if (authMode === 'register') {
         const data = await api.register({ username, email, password, displayName, level });
         if (data.requiresVerification) {
-          showVerifyBox(data.email, data.devCode);
+          const intro = !data.emailSent && data.devCode
+            ? 'Conta criada sem envio de e-mail (modo desenvolvimento). Use o código abaixo para'
+            : undefined;
+          showVerifyBox(data.email, data.devCode, { emailSent: Boolean(data.emailSent), intro });
           return;
         }
       }
@@ -581,7 +659,10 @@ function initWelcome() {
       enterApp();
     } catch (err) {
       if (err.data?.code === 'EMAIL_NOT_VERIFIED' && err.data?.email) {
-        showVerifyBox(err.data.email);
+        showVerifyBox(err.data.email, null, {
+          emailSent: false,
+          intro: 'Sua conta ainda não foi verificada. Digite o código de 6 dígitos enviado ao seu e-mail ou clique em Reenviar.'
+        });
         return;
       }
       error.textContent = err.message || 'Falha na autenticação.';

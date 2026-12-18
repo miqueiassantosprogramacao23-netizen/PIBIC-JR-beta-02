@@ -54,6 +54,16 @@ export function verifyPassword(password, storedHash) {
   return timingSafeEqual(keyBuf, derivedBuf);
 }
 
+// Hash falso usado quando o usuário não existe, para manter o tempo de resposta
+// semelhante ao de uma senha errada e evitar enumeração de contas por timing.
+let dummyHashCache = null;
+export function verifyPasswordDummy(password) {
+  if (!dummyHashCache) {
+    dummyHashCache = hashPassword(randomBytes(24).toString('hex'));
+  }
+  return verifyPassword(password, dummyHashCache);
+}
+
 export function signSessionToken(payload, config) {
   const data = {
     ...payload,
@@ -124,8 +134,17 @@ export function setSessionCookie(res, token, config) {
   res.setHeader('Set-Cookie', parts.join('; '));
 }
 
-export function clearSessionCookie(res) {
-  res.setHeader('Set-Cookie', `${COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+export function clearSessionCookie(res, config = {}) {
+  const isProd = config?.nodeEnv === 'production';
+  const parts = [
+    `${COOKIE_NAME}=`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    'Max-Age=0'
+  ];
+  if (isProd) parts.push('Secure');
+  res.setHeader('Set-Cookie', parts.join('; '));
 }
 
 export function optionalAuth(config) {

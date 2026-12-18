@@ -77,8 +77,8 @@
       </form>
 
       <div id="verifyEmailBox" class="welcome-form hidden" style="margin-top:12px;">
-        <p style="font-size:13px;margin-bottom:8px;">Enviamos um código de 6 dígitos para <strong id="verifyEmailTarget"></strong>.</p>
-        <input id="verifyCodeInput" class="text-input" maxlength="6" placeholder="Código de 6 dígitos" />
+        <p id="verifyIntro" style="font-size:13px;margin-bottom:8px;">Enviamos um código de 6 dígitos para <strong id="verifyEmailTarget"></strong>. Confira também a caixa de spam.</p>
+        <input id="verifyCodeInput" class="text-input" maxlength="6" inputmode="numeric" autocomplete="one-time-code" placeholder="Código de 6 dígitos" />
         <p id="verifyError" class="welcome-error hidden"></p>
         <div style="display:flex;gap:8px;margin-top:8px;">
           <button type="button" id="verifyCodeBtn" class="btn btn-primary" style="flex:1;">Confirmar e-mail</button>

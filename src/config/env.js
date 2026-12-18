@@ -75,6 +75,37 @@ export function getConfig(env = process.env) {
     webhook: {
       url: env.SHEETS_WEBHOOK_URL || '',
       secret: env.SHEETS_WEBHOOK_SECRET || ''
+    },
+    email: buildEmailConfig(env)
+  };
+}
+
+function parseBool(value, fallback = false) {
+  if (value === undefined || value === null || value === '') return fallback;
+  return ['true', '1', 'yes', 'on'].includes(String(value).toLowerCase().trim());
+}
+
+export function buildEmailConfig(env) {
+  const port = toInt(env.SMTP_PORT, 587);
+  const provider = String(env.EMAIL_PROVIDER || 'auto').toLowerCase().trim();
+  return {
+    provider: ['auto', 'resend', 'brevo', 'smtp'].includes(provider) ? provider : 'auto',
+    from: env.EMAIL_FROM || env.MAIL_FROM || '',
+    appName: env.EMAIL_APP_NAME || 'Tutor Socrático ENEM',
+    appUrl: env.APP_URL || '',
+    resend: {
+      apiKey: env.RESEND_API_KEY || ''
+    },
+    brevo: {
+      apiKey: env.BREVO_API_KEY || ''
+    },
+    smtp: {
+      host: env.SMTP_HOST || '',
+      port,
+      secure: parseBool(env.SMTP_SECURE, port === 465),
+      user: env.SMTP_USER || '',
+      pass: env.SMTP_PASS || '',
+      from: env.SMTP_FROM || env.EMAIL_FROM || env.MAIL_FROM || env.SMTP_USER || ''
     }
   };
 }

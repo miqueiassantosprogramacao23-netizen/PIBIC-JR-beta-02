@@ -314,6 +314,11 @@ export class SqliteEssayRepository {
     ).run(userId);
   }
 
+  async deleteUserById(userId) {
+    const db = this.getDb();
+    db.prepare('DELETE FROM users WHERE id = ?').run(userId);
+  }
+
   async setResetCode(userId, codeHash, expiresAt) {
     const db = this.getDb();
     db.prepare(
