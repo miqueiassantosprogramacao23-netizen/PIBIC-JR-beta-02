@@ -5,15 +5,25 @@ export function createHealthRouter({ config, dbAdapter }) {
   const router = Router();
 
   router.get('/health', async (_req, res) => {
-    const dbStatus = await dbAdapter.checkHealth();
+    let dbStatus;
+    try {
+      dbStatus = await dbAdapter.checkHealth();
+    } catch (error) {
+      // Nunca pendurar o health check: responde sempre para o Render não dar timeout.
+      dbStatus = {
+        engine: config.db.engine,
+        connected: false,
+        error: error?.message || 'Falha ao verificar banco.'
+      };
+    }
     res.json({
       ok: true,
       service: 'tutor-socratico-enem',
       environment: config.nodeEnv,
       database: {
         engine: dbStatus.engine,
-        connected: dbStatus.connected,
-        error: dbStatus.error
+        connected: Boolean(dbStatus.connected),
+        error: dbStatus.error || null
       },
       ai: {
         activeProvider: config.ai.provider,

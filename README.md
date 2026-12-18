@@ -64,4 +64,6 @@ Basta alterar `AI_PROVIDER` no `.env` (ou escolher na interface):
 
 1. Suba o repositório no GitHub.
 2. No [dashboard.render.com](https://dashboard.render.com/), crie um **Blueprint** ou **Web Service** usando `render.yaml` (`npm ci --omit=dev` e `npm start`).
-3. **Importante sobre o MySQL no Render:** o Render não consegue acessar o MySQL rodando no seu PC (`localhost`). Para produção online, conecte `DATABASE_URL` a um MySQL gratuito na nuvem (como Aiven ou TiDB Cloud) e conecte seu **MySQL Workbench** nesse mesmo host remoto.
+3. O servidor escuta explicitamente em `0.0.0.0` na porta definida por `PORT` (o Render injeta `PORT=10000`), e o health check usa `GET /api/health`.
+   - Se o deploy ficar em **Timed out** mesmo com o app nos logs, confira se o serviço está usando o `PORT` do ambiente e o caminho de health check `/api/health`.
+4. **Importante sobre o MySQL no Render:** o Render não consegue acessar o MySQL rodando no seu PC (`localhost`). Para produção online, conecte `DATABASE_URL` a um MySQL gratuito na nuvem (como Aiven ou TiDB Cloud) e conecte seu **MySQL Workbench** nesse mesmo host remoto.
