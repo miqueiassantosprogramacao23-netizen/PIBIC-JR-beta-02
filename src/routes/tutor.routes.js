@@ -1,11 +1,24 @@
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import { createAIProvider, listProvidersStatus } from '../ai/provider-factory.js';
-import { buildSystemPrompt, buildUserMessages } from '../ai/prompt-builder.js';
+import {
+  buildSystemPrompt,
+  buildUserMessages,
+  normalizeHelpLevel,
+  normalizeStudentLevel,
+  normalizeTutorMode,
+  PROMPT_VERSION,
+  MATRIZ_VERSION
+} from '../ai/prompt-builder.js';
 import { parseDualTutorResponse } from '../ai/response-parser.js';
+import { runEvaluationPipeline } from '../ai/evaluation-pipeline.js';
 import { dispatchSheetsWebhook } from '../integrations/sheets-webhook.js';
 
 const VALID_STAGES = new Set(['introducao', 'desenvolvimento', 'conclusao', 'completa']);
+const CHAT_MODES = new Set(['chat', 'aula']);
+const MAX_ESSAY_CHARS = 12000;
+const MAX_QUESTION_CHARS = 1200;
+const MAX_PASSES = 3;
 
 function countWordsAndLines(text) {
   const clean = String(text || '').trim();
@@ -17,13 +30,38 @@ function countWordsAndLines(text) {
   return { wordCount, estimatedLines };
 }
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function isRetryable(error) {
+  if (!error) return false;
+  if (error.statusCode === 429) return false;
+  if (error.retryable) return true;
+  return Number(error.statusCode) >= 500;
+}
+
+async function generateWithRetry(provider, payload, { attempts = 3, baseDelay = 700 } = {}) {
+  let lastError = null;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      return await provider.generate(payload);
+    } catch (error) {
+      lastError = error;
+      if (!isRetryable(error) || attempt === attempts) throw error;
+      await sleep(baseDelay * 2 ** (attempt - 1));
+    }
+  }
+  throw lastError;
+}
+
 export function createTutorRouter({ config, repository }) {
   const router = Router();
 
   router.get('/providers', (_req, res) => {
     res.json({
       activeProvider: config.ai.provider,
-      providers: listProvidersStatus(config)
+      providers: listProvidersStatus(config),
+      promptVersion: PROMPT_VERSION,
+      matrizVersion: MATRIZ_VERSION
     });
   });
 
@@ -40,16 +78,52 @@ export function createTutorRouter({ config, repository }) {
         provider: overrideProvider,
         model: overrideModel,
         recordToSheets = true,
-        history: clientHistory = []
+        history: clientHistory = [],
+        nivelAluno = 'intermediario',
+        nivelAjuda = 1,
+        mode = 'verify',
+        motivators = [],
+        passes = 1
       } = req.body || {};
 
-      if (!essayText.trim() && !question.trim()) {
+      const normalizedStage = VALID_STAGES.has(etapa) ? etapa : 'completa';
+      const normalizedMode = normalizeTutorMode(mode);
+      const normalizedLevel = normalizeStudentLevel(nivelAluno);
+      const normalizedHelp = normalizeHelpLevel(nivelAjuda);
+      const essay = String(essayText || '');
+      const hasEssay = Boolean(essay.trim());
+      const hasQuestion = Boolean(String(question || '').trim());
+
+      if (essay.length > MAX_ESSAY_CHARS) {
+        return res.status(413).json({
+          error: `O texto excede o limite de ${MAX_ESSAY_CHARS} caracteres.`
+        });
+      }
+
+      if (String(question || '').length > MAX_QUESTION_CHARS) {
+        return res.status(413).json({
+          error: `A dúvida excede o limite de ${MAX_QUESTION_CHARS} caracteres.`
+        });
+      }
+
+      if (!hasEssay && !hasQuestion) {
         return res.status(400).json({
           error: 'Envie o texto da redação ou uma dúvida para iniciar a tutoria.'
         });
       }
 
-      const normalizedStage = VALID_STAGES.has(etapa) ? etapa : 'completa';
+      if (CHAT_MODES.has(normalizedMode) && !hasQuestion) {
+        return res.status(400).json({
+          error: 'Envie uma pergunta para conversar com o tutor.'
+        });
+      }
+
+      if ((normalizedMode === 'verify' || normalizedMode === 'live') && !hasEssay) {
+        return res.status(400).json({
+          error: 'Envie o texto da redação para esta verificação.'
+        });
+      }
+
       const aiProvider = createAIProvider(config, overrideProvider, overrideModel);
 
       let sessionId = incomingSessionId || randomUUID();
@@ -57,48 +131,121 @@ export function createTutorRouter({ config, repository }) {
       let dbWarning = null;
       let history = Array.isArray(clientHistory) ? clientHistory : [];
 
-      try {
-        sessionId = await repository.ensureSession({
-          sessionId,
-          studentName: String(studentName).slice(0, 120),
-          themeId: themeId ? Number(themeId) : null,
-          customTheme: tema ? String(tema).slice(0, 255) : null,
-          aiProvider: aiProvider.name,
-          aiModel: aiProvider.model
-        });
-        dbConnected = true;
-        const dbHistory = await repository.getSessionHistory(sessionId, 6);
-        if (dbHistory.length > 0) {
-          history = dbHistory;
+      // Modo tempo real não grava nada, para não poluir o banco a cada pausa de digitação.
+      const shouldPersist = normalizedMode !== 'live';
+
+      if (shouldPersist) {
+        try {
+          sessionId = await repository.ensureSession({
+            sessionId,
+            userId: req.user?.userId || null,
+            studentName: String(req.user?.username || studentName).slice(0, 120),
+            themeId: themeId ? Number(themeId) : null,
+            customTheme: tema ? String(tema).slice(0, 255) : null,
+            aiProvider: aiProvider.name,
+            aiModel: aiProvider.model
+          });
+          dbConnected = true;
+
+          if (CHAT_MODES.has(normalizedMode)) {
+            const dbHistory = await repository.getSessionHistory(sessionId, 6);
+            if (dbHistory.length > 0) {
+              history = dbHistory;
+            }
+          } else {
+            // Verificação não deve ser contaminada pelo histórico do chat.
+            history = [];
+          }
+        } catch (err) {
+          dbWarning = `Banco indisponível no momento (${err.message}). Operando em modo sessão em memória.`;
         }
-      } catch (err) {
-        dbWarning = `MySQL indisponível no momento (${err.message}). Operando em modo sessão em memória.`;
+      } else {
+        history = [];
       }
 
-      const systemPrompt = buildSystemPrompt({ etapa: normalizedStage, tema });
+      const systemPrompt = buildSystemPrompt({
+        etapa: normalizedStage,
+        tema,
+        nivelAluno: normalizedLevel,
+        nivelAjuda: normalizedHelp,
+        mode: normalizedMode
+      });
       const messages = buildUserMessages({
         history,
-        essayText,
+        essayText: essay,
         question,
         etapa: normalizedStage
       });
 
-      const aiResult = await aiProvider.generate({
-        systemPrompt,
-        messages,
-        temperature: config.ai.temperature,
-        maxTokens: config.ai.maxTokens
-      });
+      // Múltiplas passadas só fazem sentido quando existe nota para comparar.
+      const passCount =
+        normalizedMode === 'verify'
+          ? Math.max(1, Math.min(MAX_PASSES, Number.parseInt(passes, 10) || 1))
+          : 1;
+      const avaliacoes = [];
+      let totalLatency = 0;
+      let totalUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
 
-      const parsed = parseDualTutorResponse(aiResult.content);
-      const { wordCount, estimatedLines } = countWordsAndLines(essayText);
+      for (let index = 0; index < passCount; index += 1) {
+        const aiResult = await generateWithRetry(aiProvider, {
+          systemPrompt,
+          messages,
+          temperature: config.ai.temperature,
+          maxTokens: config.ai.maxTokens,
+          seed: config.ai.seed
+        });
+        totalLatency += Number(aiResult.latencyMs) || 0;
+        const usage = aiResult.usage || {};
+        totalUsage = {
+          promptTokens: totalUsage.promptTokens + (Number(usage.promptTokens) || 0),
+          completionTokens: totalUsage.completionTokens + (Number(usage.completionTokens) || 0),
+          totalTokens: totalUsage.totalTokens + (Number(usage.totalTokens) || 0)
+        };
+        avaliacoes.push({
+          aiResult,
+          parsed: parseDualTutorResponse(aiResult.content)
+        });
+      }
 
-      // Persistência MySQL + Disparo Webhook Google Sheets
-      let submissionId = null;
-      let evaluationId = null;
+      // Cada passada passa pelo mesmo pipeline determinístico; a mediana é
+      // calculada sobre as notas do código, nunca sobre o palpite do modelo.
+      for (const avaliacao of avaliacoes) {
+        avaliacao.pipeline = runEvaluationPipeline({
+          parsed: avaliacao.parsed,
+          essayText: essay,
+          tema,
+          etapa: normalizedStage,
+          motivators,
+          mode: normalizedMode,
+          promptVersion: PROMPT_VERSION,
+          matrizVersion: MATRIZ_VERSION,
+          provider: avaliacao.aiResult.provider,
+          model: avaliacao.aiResult.model
+        });
+      }
+
+      const totais = avaliacoes.map(
+        (item) => Number(item.pipeline?.metricas_sistema?.nota_total) || 0
+      );
+      const ordenados = [...totais].sort((a, b) => a - b);
+      const mediana = ordenados[Math.floor(ordenados.length / 2)];
+      const escolhida =
+        avaliacoes.find((item) => (Number(item.pipeline?.metricas_sistema?.nota_total) || 0) === mediana) ||
+        avaliacoes[0];
+
+      const aiResult = escolhida.aiResult;
+      const pipeline = escolhida.pipeline;
+      const parsed = {
+        mensagem_tutor: pipeline.mensagem_tutor,
+        feedback_aluno: pipeline.feedback_aluno,
+        metricas_sistema: pipeline.metricas_sistema
+      };
+
+      const { wordCount, estimatedLines } = countWordsAndLines(essay);
+
+      // Webhook do Google Sheets apenas em verificações completas com texto.
       let webhookResult = { status: 'skipped' };
-
-      if (recordToSheets && essayText.trim().length > 0) {
+      if (normalizedMode === 'verify' && recordToSheets && hasEssay) {
         webhookResult = await dispatchSheetsWebhook(config.webhook, {
           timestamp: new Date().toISOString(),
           sessionId,
@@ -107,15 +254,21 @@ export function createTutorRouter({ config, repository }) {
           etapa: normalizedStage,
           provider: aiResult.provider,
           model: aiResult.model,
+          promptVersion: PROMPT_VERSION,
+          matrizVersion: MATRIZ_VERSION,
           latencyMs: aiResult.latencyMs,
+          // Envia apenas métricas — nunca o texto completo da redação.
           metricas: parsed.metricas_sistema
         });
       }
 
+      let submissionId = null;
+      let evaluationId = null;
+
       if (dbConnected) {
         try {
-          const userLog = question.trim()
-            ? `${question.trim()}${essayText.trim() ? `\n[Trecho enviado: ${wordCount} palavras]` : ''}`
+          const userLog = hasQuestion
+            ? `${String(question).trim()}${hasEssay ? `\n[Trecho enviado: ${wordCount} palavras]` : ''}`
             : `[Submissão de redação - ${normalizedStage} - ${wordCount} palavras]`;
 
           await repository.saveMessage({
@@ -127,54 +280,68 @@ export function createTutorRouter({ config, repository }) {
           await repository.saveMessage({
             sessionId,
             role: 'assistant',
-            content: parsed.feedback_aluno.diagnostico_resumido,
+            content: parsed.mensagem_tutor || parsed.feedback_aluno.diagnostico_resumido,
             aiProvider: aiResult.provider,
             latencyMs: aiResult.latencyMs
           });
 
-          if (essayText.trim()) {
+          // Submissão e avaliação só fazem sentido na verificação de uma redação.
+          if (normalizedMode === 'verify' && hasEssay) {
             submissionId = await repository.saveSubmission({
               sessionId,
               etapa: normalizedStage,
-              essayText,
+              essayText: essay,
               wordCount,
               estimatedLines
             });
-          }
 
-          evaluationId = await repository.saveEvaluation({
-            sessionId,
-            submissionId,
-            aiProvider: aiResult.provider,
-            aiModel: aiResult.model,
-            metricas: parsed.metricas_sistema,
-            latencyMs: aiResult.latencyMs,
-            usage: aiResult.usage,
-            webhookStatus: webhookResult.status
-          });
+            evaluationId = await repository.saveEvaluation({
+              sessionId,
+              submissionId,
+              aiProvider: aiResult.provider,
+              aiModel: aiResult.model,
+              metricas: parsed.metricas_sistema,
+              latencyMs: totalLatency,
+              usage: totalUsage,
+              webhookStatus: webhookResult.status
+            });
 
-          if (webhookResult.status === 'failed' && evaluationId) {
-            await repository.updateWebhookStatus(evaluationId, 'failed', webhookResult.error);
+            if (webhookResult.status === 'failed' && evaluationId) {
+              await repository.updateWebhookStatus(evaluationId, 'failed', webhookResult.error);
+            }
           }
         } catch (err) {
-          dbWarning = `Falha ao gravar no MySQL: ${err.message}`;
+          dbWarning = `Falha ao gravar no banco: ${err.message}`;
         }
       }
 
       return res.json({
         sessionId,
+        mode: normalizedMode,
         etapa: normalizedStage,
+        nivelAluno: normalizedLevel,
+        nivelAjuda: normalizedHelp,
         provider: aiResult.provider,
         model: aiResult.model,
-        latencyMs: aiResult.latencyMs,
-        usage: aiResult.usage,
+        latencyMs: totalLatency,
+        usage: totalUsage,
         textStats: { wordCount, estimatedLines },
         persistence: {
-          mysqlConnected: dbConnected,
+          databaseConnected: dbConnected,
           evaluationId,
           webhookStatus: webhookResult.status,
           warning: dbWarning
         },
+        consistencia:
+          passCount > 1
+            ? {
+                passadas: passCount,
+                notas: totais,
+                mediana,
+                variacao: Math.max(...totais) - Math.min(...totais)
+              }
+            : null,
+        auditoria: pipeline.auditoria,
         ...parsed
       });
     } catch (error) {

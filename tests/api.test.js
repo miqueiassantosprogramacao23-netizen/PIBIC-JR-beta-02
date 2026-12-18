@@ -32,9 +32,29 @@ test('API funciona imediatamente com SQLite nativo sem configurar MySQL', async 
     assert.equal(temas.themes.length, 4);
 
     const dashRes = await fetch(`${baseUrl}/api/metrics/dashboard`);
-    assert.equal(dashRes.status, 200);
-    const dash = await dashRes.json();
-    assert.equal(dash.connected, true);
+    assert.equal(dashRes.status, 401);
+
+    // Validações por modo: não devem chegar ao provedor de IA
+    const chatSemPergunta = await fetch(`${baseUrl}/api/tutor/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'chat', essayText: 'Texto qualquer.' })
+    });
+    assert.equal(chatSemPergunta.status, 400);
+
+    const verifySemTexto = await fetch(`${baseUrl}/api/tutor/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'verify', question: 'Como melhoro?' })
+    });
+    assert.equal(verifySemTexto.status, 400);
+
+    const liveSemTexto = await fetch(`${baseUrl}/api/tutor/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'live' })
+    });
+    assert.equal(liveSemTexto.status, 400);
   } finally {
     await app.locals.dbAdapter.close();
     await new Promise((resolve) => server.close(resolve));

@@ -55,6 +55,22 @@ export class SqliteEssayRepository {
     db.exec(`
       PRAGMA foreign_keys = ON;
 
+      CREATE TABLE IF NOT EXISTS users (
+        id TEXT PRIMARY KEY,
+        username TEXT NOT NULL UNIQUE,
+        email TEXT NULL UNIQUE,
+        email_verified INTEGER NOT NULL DEFAULT 0,
+        verification_code_hash TEXT NULL,
+        verification_expires_at INTEGER NULL,
+        reset_code_hash TEXT NULL,
+        reset_expires_at INTEGER NULL,
+        password_hash TEXT NOT NULL,
+        display_name TEXT NOT NULL DEFAULT 'Estudante',
+        level TEXT NOT NULL DEFAULT 'iniciante',
+        role TEXT NOT NULL DEFAULT 'student',
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+
       CREATE TABLE IF NOT EXISTS essay_themes (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         slug TEXT NOT NULL UNIQUE,
@@ -68,6 +84,7 @@ export class SqliteEssayRepository {
 
       CREATE TABLE IF NOT EXISTS tutor_sessions (
         id TEXT PRIMARY KEY,
+        user_id TEXT NULL REFERENCES users(id) ON DELETE SET NULL,
         student_name TEXT NOT NULL DEFAULT 'Estudante',
         theme_id INTEGER NULL REFERENCES essay_themes(id) ON DELETE SET NULL,
         custom_theme TEXT NULL,
@@ -131,6 +148,20 @@ export class SqliteEssayRepository {
     for (const row of INITIAL_THEMES) {
       insertTheme.run(...row);
     }
+
+    // Migração segura para bancos SQLite já existentes sem user_id
+    const cols = db.prepare('PRAGMA table_info(tutor_sessions)').all();
+    if (!cols.some((c) => c.name === 'user_id')) {
+      db.exec('ALTER TABLE tutor_sessions ADD COLUMN user_id TEXT NULL REFERENCES users(id) ON DELETE SET NULL;');
+    }
+
+    const userCols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
+    if (!userCols.includes('email')) db.exec('ALTER TABLE users ADD COLUMN email TEXT NULL;');
+    if (!userCols.includes('email_verified')) db.exec('ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0;');
+    if (!userCols.includes('verification_code_hash')) db.exec('ALTER TABLE users ADD COLUMN verification_code_hash TEXT NULL;');
+    if (!userCols.includes('verification_expires_at')) db.exec('ALTER TABLE users ADD COLUMN verification_expires_at INTEGER NULL;');
+    if (!userCols.includes('reset_code_hash')) db.exec('ALTER TABLE users ADD COLUMN reset_code_hash TEXT NULL;');
+    if (!userCols.includes('reset_expires_at')) db.exec('ALTER TABLE users ADD COLUMN reset_expires_at INTEGER NULL;');
   }
 
   async checkHealth() {
@@ -159,20 +190,158 @@ export class SqliteEssayRepository {
       .all();
   }
 
-  async ensureSession({ sessionId, studentName, themeId, customTheme, aiProvider, aiModel }) {
+  async createUser({
+    username,
+    email = null,
+    passwordHash,
+    displayName,
+    level = 'iniciante',
+    role = 'student',
+    emailVerified = false,
+    verificationCodeHash = null,
+    verificationExpiresAt = null
+  }) {
+    const db = this.getDb();
+    const id = randomUUID();
+    db.prepare(
+      `INSERT INTO users (
+        id, username, email, email_verified, verification_code_hash, verification_expires_at,
+        password_hash, display_name, level, role
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      id,
+      username,
+      email || null,
+      emailVerified ? 1 : 0,
+      verificationCodeHash,
+      verificationExpiresAt,
+      passwordHash,
+      displayName || username,
+      level,
+      role
+    );
+    return {
+      id,
+      username,
+      email,
+      emailVerified: Boolean(emailVerified),
+      displayName: displayName || username,
+      level,
+      role
+    };
+  }
+
+  async findUserByUsername(username) {
+    const db = this.getDb();
+    const row = db
+      .prepare(
+        `SELECT id, username, email, email_verified, verification_code_hash, verification_expires_at,
+                reset_code_hash, reset_expires_at, password_hash, display_name, level, role
+         FROM users WHERE username = ?`
+      )
+      .get(username);
+    if (!row) return null;
+    return {
+      id: row.id,
+      username: row.username,
+      email: row.email,
+      emailVerified: Boolean(row.email_verified),
+      verificationCodeHash: row.verification_code_hash,
+      verificationExpiresAt: row.verification_expires_at,
+      resetCodeHash: row.reset_code_hash,
+      resetExpiresAt: row.reset_expires_at,
+      passwordHash: row.password_hash,
+      displayName: row.display_name,
+      level: row.level,
+      role: row.role
+    };
+  }
+
+  async findUserByEmail(email) {
+    const db = this.getDb();
+    const row = db
+      .prepare(
+        `SELECT id, username, email, email_verified, verification_code_hash, verification_expires_at,
+                reset_code_hash, reset_expires_at, password_hash, display_name, level, role
+         FROM users WHERE email = ?`
+      )
+      .get(email);
+    if (!row) return null;
+    return {
+      id: row.id,
+      username: row.username,
+      email: row.email,
+      emailVerified: Boolean(row.email_verified),
+      verificationCodeHash: row.verification_code_hash,
+      verificationExpiresAt: row.verification_expires_at,
+      resetCodeHash: row.reset_code_hash,
+      resetExpiresAt: row.reset_expires_at,
+      passwordHash: row.password_hash,
+      displayName: row.display_name,
+      level: row.level,
+      role: row.role
+    };
+  }
+
+  async findUserById(id) {
+    const db = this.getDb();
+    const row = db
+      .prepare('SELECT id, username, email, email_verified, display_name, level, role FROM users WHERE id = ?')
+      .get(id);
+    if (!row) return null;
+    return {
+      id: row.id,
+      username: row.username,
+      email: row.email,
+      emailVerified: Boolean(row.email_verified),
+      displayName: row.display_name,
+      level: row.level,
+      role: row.role
+    };
+  }
+
+  async setVerificationCode(userId, codeHash, expiresAt) {
+    const db = this.getDb();
+    db.prepare(
+      'UPDATE users SET verification_code_hash = ?, verification_expires_at = ? WHERE id = ?'
+    ).run(codeHash, expiresAt, userId);
+  }
+
+  async markEmailVerified(userId) {
+    const db = this.getDb();
+    db.prepare(
+      'UPDATE users SET email_verified = 1, verification_code_hash = NULL, verification_expires_at = NULL WHERE id = ?'
+    ).run(userId);
+  }
+
+  async setResetCode(userId, codeHash, expiresAt) {
+    const db = this.getDb();
+    db.prepare(
+      'UPDATE users SET reset_code_hash = ?, reset_expires_at = ? WHERE id = ?'
+    ).run(codeHash, expiresAt, userId);
+  }
+
+  async updatePassword(userId, passwordHash) {
+    const db = this.getDb();
+    db.prepare(
+      'UPDATE users SET password_hash = ?, reset_code_hash = NULL, reset_expires_at = NULL WHERE id = ?'
+    ).run(passwordHash, userId);
+  }
+
+  async ensureSession({ sessionId, userId = null, studentName, themeId, customTheme, aiProvider, aiModel }) {
     const db = this.getDb();
     const id = sessionId || randomUUID();
     const existing = db.prepare('SELECT id FROM tutor_sessions WHERE id = ?').get(id);
 
     if (!existing) {
       db.prepare(
-        `INSERT INTO tutor_sessions (id, student_name, theme_id, custom_theme, ai_provider, ai_model)
-         VALUES (?, ?, ?, ?, ?, ?)`
-      ).run(id, studentName || 'Estudante', themeId || null, customTheme || null, aiProvider, aiModel);
+        `INSERT INTO tutor_sessions (id, user_id, student_name, theme_id, custom_theme, ai_provider, ai_model)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      ).run(id, userId || null, studentName || 'Estudante', themeId || null, customTheme || null, aiProvider, aiModel);
     } else {
       db.prepare(
-        "UPDATE tutor_sessions SET ai_provider = ?, ai_model = ?, updated_at = datetime('now') WHERE id = ?"
-      ).run(aiProvider, aiModel, id);
+        "UPDATE tutor_sessions SET user_id = COALESCE(user_id, ?), ai_provider = ?, ai_model = ?, updated_at = datetime('now') WHERE id = ?"
+      ).run(userId || null, aiProvider, aiModel, id);
     }
     return id;
   }

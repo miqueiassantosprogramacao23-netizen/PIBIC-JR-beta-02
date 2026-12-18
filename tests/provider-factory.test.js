@@ -35,3 +35,16 @@ test('provider-factory permite alternar entre Groq, OpenAI, Gemini e IA Local', 
   assert.equal(statuses.length, 4);
   assert.ok(statuses.every((s) => s.configured === true));
 });
+
+test('getConfig rejeita DB_ENGINE inválido', () => {
+  assert.throws(() => getConfig({ DB_ENGINE: 'postgres' }), /DB_ENGINE inválido/);
+});
+
+test('listProvidersStatus não marca IA local em localhost como configurada em produção', () => {
+  const config = getConfig({
+    NODE_ENV: 'production',
+    LOCAL_AI_BASE_URL: 'http://localhost:11434/v1'
+  });
+  const localStatus = listProvidersStatus(config).find((s) => s.id === 'local');
+  assert.equal(localStatus.configured, false);
+});

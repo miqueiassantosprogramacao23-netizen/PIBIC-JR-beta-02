@@ -11,6 +11,8 @@ import { createHealthRouter } from './routes/health.routes.js';
 import { createKnowledgeRouter } from './routes/knowledge.routes.js';
 import { createTutorRouter } from './routes/tutor.routes.js';
 import { createMetricsRouter } from './routes/metrics.routes.js';
+import { createAuthRouter } from './routes/auth.routes.js';
+import { optionalAuth, requireAuth } from './auth/auth.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = join(__dirname, '../public');
@@ -31,9 +33,14 @@ export function createApp(config) {
           defaultSrc: ["'self'"],
           styleSrc: ["'self'", "'unsafe-inline'"],
           scriptSrc: ["'self'"],
-          imgSrc: ["'self'", 'data:']
+          imgSrc: ["'self'", 'data:'],
+          objectSrc: ["'none'"],
+          baseUri: ["'self'"],
+          frameAncestors: ["'none'"],
+          formAction: ["'self'"]
         }
-      }
+      },
+      crossOriginEmbedderPolicy: false
     })
   );
 
@@ -48,10 +55,28 @@ export function createApp(config) {
     message: { error: 'Muitas requisições em 1 minuto. Aguarde alguns segundos antes de tentar novamente.' }
   });
 
+  const authLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 30,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Muitas tentativas de autenticação. Aguarde alguns minutos.' }
+  });
+
+  const apiLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: 120,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Limite de requisições excedido. Aguarde um momento.' }
+  });
+
+  app.use('/api', apiLimiter);
   app.use('/api', createHealthRouter({ config, dbAdapter }));
+  app.use('/api/auth', authLimiter, createAuthRouter({ config, repository }));
   app.use('/api/knowledge', createKnowledgeRouter({ repository }));
-  app.use('/api/tutor', aiLimiter, createTutorRouter({ config, repository }));
-  app.use('/api/metrics', createMetricsRouter({ repository, config }));
+  app.use('/api/tutor', aiLimiter, optionalAuth(config), createTutorRouter({ config, repository }));
+  app.use('/api/metrics', requireAuth(config), createMetricsRouter({ repository, config }));
 
   app.use(express.static(PUBLIC_DIR));
 
@@ -76,8 +101,9 @@ export function createApp(config) {
     }
 
     const status = err.statusCode || 500;
+    const isProd = config.nodeEnv === 'production';
     return res.status(status).json({
-      error: err.message || 'Erro interno do servidor.'
+      error: status >= 500 && isProd ? 'Erro interno do servidor.' : err.message || 'Erro interno do servidor.'
     });
   });
 

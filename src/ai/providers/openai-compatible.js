@@ -19,7 +19,7 @@ export class OpenAICompatibleProvider {
     this.supportsJsonMode = supportsJsonMode;
   }
 
-  async generate({ systemPrompt, messages, temperature = 0.3, maxTokens = 1200 }) {
+  async generate({ systemPrompt, messages, temperature = 0.3, maxTokens = 1200, seed = null }) {
     if (this.requiresApiKey && !this.apiKey) {
       throw new AIProviderError(
         `Chave de API não configurada para o provedor "${this.name}". Configure no arquivo .env.`,
@@ -40,6 +40,10 @@ export class OpenAICompatibleProvider {
 
     if (this.supportsJsonMode) {
       body.response_format = { type: 'json_object' };
+    }
+
+    if (Number.isFinite(seed)) {
+      body.seed = seed;
     }
 
     const headers = { 'Content-Type': 'application/json' };
@@ -88,7 +92,7 @@ export class OpenAICompatibleProvider {
           provider: this.name,
           statusCode: isRateLimit ? 429 : 502,
           code: isRateLimit ? 'RATE_LIMIT' : 'UPSTREAM_ERROR',
-          retryable: isRateLimit || response.status >= 500
+          retryable: response.status >= 500
         }
       );
     }

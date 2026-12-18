@@ -17,7 +17,50 @@ export class EssayRepository {
     return rows;
   }
 
-  async ensureSession({ sessionId, studentName, themeId, customTheme, aiProvider, aiModel }) {
+  async createUser({ username, passwordHash, displayName, level = 'iniciante', role = 'student' }) {
+    const id = randomUUID();
+    await this.pool.query(
+      `INSERT INTO users (id, username, password_hash, display_name, level, role)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [id, username, passwordHash, displayName || username, level, role]
+    );
+    return { id, username, displayName: displayName || username, level, role };
+  }
+
+  async findUserByUsername(username) {
+    const [rows] = await this.pool.query(
+      'SELECT id, username, password_hash, display_name, level, role FROM users WHERE username = ?',
+      [username]
+    );
+    const row = rows[0];
+    if (!row) return null;
+    return {
+      id: row.id,
+      username: row.username,
+      passwordHash: row.password_hash,
+      displayName: row.display_name,
+      level: row.level,
+      role: row.role
+    };
+  }
+
+  async findUserById(id) {
+    const [rows] = await this.pool.query(
+      'SELECT id, username, display_name, level, role FROM users WHERE id = ?',
+      [id]
+    );
+    const row = rows[0];
+    if (!row) return null;
+    return {
+      id: row.id,
+      username: row.username,
+      displayName: row.display_name,
+      level: row.level,
+      role: row.role
+    };
+  }
+
+  async ensureSession({ sessionId, userId = null, studentName, themeId, customTheme, aiProvider, aiModel }) {
     const id = sessionId || randomUUID();
     const [existing] = await this.pool.query(
       'SELECT id FROM tutor_sessions WHERE id = ?',
@@ -26,14 +69,14 @@ export class EssayRepository {
 
     if (existing.length === 0) {
       await this.pool.query(
-        `INSERT INTO tutor_sessions (id, student_name, theme_id, custom_theme, ai_provider, ai_model)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        [id, studentName || 'Estudante', themeId || null, customTheme || null, aiProvider, aiModel]
+        `INSERT INTO tutor_sessions (id, user_id, student_name, theme_id, custom_theme, ai_provider, ai_model)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [id, userId || null, studentName || 'Estudante', themeId || null, customTheme || null, aiProvider, aiModel]
       );
     } else {
       await this.pool.query(
-        'UPDATE tutor_sessions SET ai_provider = ?, ai_model = ? WHERE id = ?',
-        [aiProvider, aiModel, id]
+        'UPDATE tutor_sessions SET user_id = COALESCE(user_id, ?), ai_provider = ?, ai_model = ? WHERE id = ?',
+        [userId || null, aiProvider, aiModel, id]
       );
     }
     return id;

@@ -5,9 +5,21 @@ Aplicação Full-Stack em **Node.js + Express + MySQL** com arquitetura **Multi-
 ## Estrutura do Projeto
 - `knowledge-base/`: Matriz oficial do INEP (C1–C5), conectivos C4, repertórios temáticos, redações reais Nota 1000 comentadas (2023, 2024 e 2025) e guia do System Prompt Socrático.
 - `src/ai/`: Factory multi-provedor (`groq`, `openai`, `gemini`, `local`), seletor enxuto de contexto para caber nos **8.000 TPM do tier gratuito da Groq**, parser duplo JSON (`feedback_aluno` + `metricas_sistema`).
+- `src/ai/evaluation-pipeline.js`: pós-processamento determinístico — valida citações, aplica regras de nota zero, converte níveis (0–5) em pontos oficiais (0–200), garante consistência entre nota e apontamentos e calcula faixa de confiança.
 - `database/schema.sql`: Schema MySQL compatível com **MySQL Workbench** (local) e bancos MySQL em nuvem (Aiven/TiDB/Clever Cloud) para produção no Render.
 - `integrations/google-apps-script/Code.gs`: Webhook receptor gratuito para gravar avaliações e erros por competência no Google Sheets.
-- `public/`: Interface web completa (Estúdio de Redação + Biblioteca Nota 1000 + Dashboard de Métricas).
+- `public/`: Estúdio de Redação em estilo VS Code (editor com gutter/minimapa, explorador, abas, painel de problemas/métricas, chat socrático, paleta de comandos e configurações).
+
+### Pipeline de avaliação (P0 de confiabilidade)
+1. O modelo **classifica** cada competência em nível 0–5 e cita trechos literais.
+2. O código valida cada citação por substring (tolerando acento/caixa/pontuação) e **descarta** apontamentos sem evidência real.
+3. Regras eliminatórias são decididas no código: texto vazio/≤7 linhas, fuga ao tema, cópia dos motivadores e proposta que viola direitos humanos.
+4. As notas são calculadas por uma função determinística com travas de coerência (C5 incompleta, C4 sem operador interparágrafo, C1 com erro grave).
+5. Toda competência abaixo de 200 recebe um apontamento correspondente — o painel nunca mostra "nenhum erro" ao lado de uma nota menor.
+6. A resposta inclui `auditoria` (versão do prompt/matriz, evidências aceitas/descartadas) e `faixa_nota` com nível de confiança. Em etapas parciais, competências não avaliáveis aparecem como `n/a` e a nota máxima é ajustada.
+
+> A nota exibida é uma **estimativa formativa**, não uma correção oficial do INEP.
+
 
 ---
 

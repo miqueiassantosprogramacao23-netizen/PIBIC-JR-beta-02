@@ -7,7 +7,7 @@ export class GeminiProvider {
     this.model = model;
   }
 
-  async generate({ systemPrompt, messages, temperature = 0.3, maxTokens = 1200 }) {
+  async generate({ systemPrompt, messages, temperature = 0.3, maxTokens = 1200, seed = null }) {
     if (!this.apiKey) {
       throw new AIProviderError(
         'Chave GEMINI_API_KEY não configurada no arquivo .env.',
@@ -15,7 +15,7 @@ export class GeminiProvider {
       );
     }
 
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(this.model)}:generateContent?key=${encodeURIComponent(this.apiKey)}`;
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(this.model)}:generateContent`;
     const body = {
       systemInstruction: {
         parts: [{ text: systemPrompt }]
@@ -27,7 +27,8 @@ export class GeminiProvider {
       generationConfig: {
         temperature,
         maxOutputTokens: maxTokens,
-        responseMimeType: 'application/json'
+        responseMimeType: 'application/json',
+        ...(Number.isFinite(seed) ? { seed } : {})
       }
     };
 
@@ -36,7 +37,10 @@ export class GeminiProvider {
     try {
       response = await fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': this.apiKey
+        },
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(45000)
       });
@@ -65,7 +69,7 @@ export class GeminiProvider {
           provider: this.name,
           statusCode: isRateLimit ? 429 : 502,
           code: isRateLimit ? 'RATE_LIMIT' : 'UPSTREAM_ERROR',
-          retryable: isRateLimit || response.status >= 500
+          retryable: response.status >= 500
         }
       );
     }

@@ -9,6 +9,23 @@ CREATE DATABASE IF NOT EXISTS enem_tutor_ic
 
 USE enem_tutor_ic;
 
+-- 0. Usuários autenticados
+CREATE TABLE IF NOT EXISTS users (
+  id CHAR(36) PRIMARY KEY,
+  username VARCHAR(80) NOT NULL UNIQUE,
+  email VARCHAR(160) NULL UNIQUE,
+  email_verified TINYINT(1) NOT NULL DEFAULT 0,
+  verification_code_hash VARCHAR(255) NULL,
+  verification_expires_at BIGINT NULL,
+  reset_code_hash VARCHAR(255) NULL,
+  reset_expires_at BIGINT NULL,
+  password_hash VARCHAR(255) NOT NULL,
+  display_name VARCHAR(120) NOT NULL DEFAULT 'Estudante',
+  level ENUM('iniciante', 'intermediario', 'avancado') NOT NULL DEFAULT 'iniciante',
+  role ENUM('student', 'researcher') NOT NULL DEFAULT 'student',
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
 -- 1. Catálogo de temas de treino (ENEM oficiais e inéditos)
 CREATE TABLE IF NOT EXISTS essay_themes (
   id INT AUTO_INCREMENT PRIMARY KEY,
@@ -24,6 +41,7 @@ CREATE TABLE IF NOT EXISTS essay_themes (
 -- 2. Sessões de estudo do aluno
 CREATE TABLE IF NOT EXISTS tutor_sessions (
   id CHAR(36) PRIMARY KEY,
+  user_id CHAR(36) NULL,
   student_name VARCHAR(120) NOT NULL DEFAULT 'Estudante',
   theme_id INT NULL,
   custom_theme VARCHAR(255) NULL,

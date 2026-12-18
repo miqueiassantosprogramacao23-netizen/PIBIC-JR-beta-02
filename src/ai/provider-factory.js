@@ -80,7 +80,12 @@ export function listProvidersStatus(config) {
     {
       id: 'local',
       label: 'IA Local (Ollama / LM Studio)',
-      configured: Boolean(config.ai.local.baseUrl),
+      configured:
+        Boolean(config.ai.local.baseUrl) &&
+        !(
+          config.nodeEnv === 'production' &&
+          /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(config.ai.local.baseUrl)
+        ),
       defaultModel: config.ai.local.defaultModel,
       isDefault: config.ai.provider === 'local'
     }

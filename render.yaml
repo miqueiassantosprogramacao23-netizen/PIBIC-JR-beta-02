@@ -9,12 +9,16 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      - key: AUTH_SECRET
+        generateValue: true
       - key: DB_ENGINE
         value: sqlite
+      - key: SQLITE_PATH
+        value: /tmp/enem_tutor.db
       - key: AI_PROVIDER
         value: groq
       - key: AI_MODEL
-        value: qwen/qwen3.8-27b
+        value: openai/gpt-oss-20b
       - key: GROQ_API_KEY
         sync: false
       - key: SHEETS_WEBHOOK_URL

@@ -3,6 +3,7 @@ import dotenv from 'dotenv';
 dotenv.config();
 
 const VALID_PROVIDERS = new Set(['groq', 'openai', 'gemini', 'local']);
+const VALID_DB_ENGINES = new Set(['sqlite', 'mysql']);
 
 function toInt(value, fallback) {
   const parsed = Number.parseInt(value, 10);
@@ -22,19 +23,28 @@ export function getConfig(env = process.env) {
     );
   }
 
+  const dbEngine = (env.DB_ENGINE || 'sqlite').toLowerCase().trim();
+  if (!VALID_DB_ENGINES.has(dbEngine)) {
+    throw new Error(
+      `DB_ENGINE inválido: "${dbEngine}". Use um de: ${Array.from(VALID_DB_ENGINES).join(', ')}.`
+    );
+  }
+
   return {
     port: toInt(env.PORT, 3000),
     nodeEnv: env.NODE_ENV || 'development',
     corsOrigin: env.CORS_ORIGIN || '*',
+    authSecret: env.AUTH_SECRET || '',
     ai: {
       provider: aiProvider,
       model: env.AI_MODEL || '',
-      temperature: toFloat(env.AI_TEMPERATURE, 0.3),
+      temperature: toFloat(env.AI_TEMPERATURE, 0.1),
       maxTokens: toInt(env.AI_MAX_TOKENS, 1200),
+      seed: env.AI_SEED ? toInt(env.AI_SEED, null) : null,
       groq: {
         apiKey: env.GROQ_API_KEY || '',
         baseUrl: (env.GROQ_BASE_URL || 'https://api.groq.com/openai/v1').replace(/\/+$/, ''),
-        defaultModel: 'qwen/qwen3.8-27b'
+        defaultModel: 'openai/gpt-oss-20b'
       },
       openai: {
         apiKey: env.OPENAI_API_KEY || '',
@@ -43,7 +53,7 @@ export function getConfig(env = process.env) {
       },
       gemini: {
         apiKey: env.GEMINI_API_KEY || '',
-        defaultModel: env.GEMINI_MODEL || 'gemini-2.5-flash'
+        defaultModel: env.GEMINI_MODEL || 'gemini-3.5-flash-lite'
       },
       local: {
         apiKey: env.LOCAL_AI_API_KEY || 'ollama',
@@ -52,7 +62,7 @@ export function getConfig(env = process.env) {
       }
     },
     db: {
-      engine: (env.DB_ENGINE || 'sqlite').toLowerCase().trim(),
+      engine: dbEngine,
       sqlitePath: env.SQLITE_PATH || './data/enem_tutor.db',
       url: env.DATABASE_URL || '',
       host: env.DB_HOST || '127.0.0.1',

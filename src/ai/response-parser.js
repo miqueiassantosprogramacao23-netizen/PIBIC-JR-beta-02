@@ -1,19 +1,6 @@
-const VALID_SCORES = [0, 40, 80, 120, 160, 200];
+import { snapToInepScore } from './scoring.js';
 
-export function snapToInepScore(value) {
-  const num = Number(value);
-  if (!Number.isFinite(num)) return 0;
-  let closest = VALID_SCORES[0];
-  let minDiff = Math.abs(num - closest);
-  for (const score of VALID_SCORES) {
-    const diff = Math.abs(num - score);
-    if (diff < minDiff) {
-      minDiff = diff;
-      closest = score;
-    }
-  }
-  return closest;
-}
+export { snapToInepScore };
 
 export function extractJsonString(rawContent) {
   let cleaned = String(rawContent || '').trim();
@@ -31,6 +18,13 @@ export function extractJsonString(rawContent) {
     cleaned = cleaned.slice(firstBrace, lastBrace + 1);
   }
   return cleaned;
+}
+
+function parseLevel(value) {
+  if (value == null || value === '') return null;
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isFinite(parsed)) return null;
+  return Math.max(0, Math.min(5, parsed));
 }
 
 export function parseDualTutorResponse(rawContent) {
@@ -56,26 +50,43 @@ export function parseDualTutorResponse(rawContent) {
 
   const elementos = ms.elementos_c5_presentes || {};
   const erros = Array.isArray(ms.erros_categorizados)
-    ? ms.erros_categorizados.slice(0, 15).map((e) => ({
-        competencia: String(e?.competencia || 'GERAL').toUpperCase(),
-        codigo_erro: String(e?.codigo_erro || 'ERRO_NAO_CLASSIFICADO').toUpperCase(),
-        descricao: String(e?.descricao || ''),
-        gravidade: ['leve', 'media', 'grave'].includes(e?.gravidade) ? e.gravidade : 'media'
-      }))
+    ? ms.erros_categorizados.slice(0, 15).map((e) => {
+        const linhaRaw = Number.parseInt(e?.linha, 10);
+        return {
+          competencia: String(e?.competencia || 'GERAL').toUpperCase(),
+          codigo_erro: String(e?.codigo_erro || 'ERRO_NAO_CLASSIFICADO').toUpperCase(),
+          descricao: String(e?.descricao || ''),
+          gravidade: ['leve', 'media', 'grave'].includes(e?.gravidade) ? e.gravidade : 'media',
+          linha: Number.isFinite(linhaRaw) && linhaRaw > 0 ? linhaRaw : null,
+          trecho:
+            typeof e?.trecho === 'string' && e.trecho.trim() ? e.trecho.trim().slice(0, 240) : null
+        };
+      })
     : [];
 
+  const mensagemTutor =
+    typeof parsed.mensagem_tutor === 'string' && parsed.mensagem_tutor.trim()
+      ? parsed.mensagem_tutor.trim()
+      : null;
+
   return {
+    mensagem_tutor: mensagemTutor,
     feedback_aluno: {
       nivel_alerta: ['excelente', 'bom', 'atencao', 'critico'].includes(fb.nivel_alerta)
         ? fb.nivel_alerta
         : 'atencao',
       elogio_pontual: String(fb.elogio_pontual || 'Bom esforço na elaboração das ideias.'),
+      trecho_elogio:
+        typeof fb.trecho_elogio === 'string' && fb.trecho_elogio.trim()
+          ? fb.trecho_elogio.trim().slice(0, 240)
+          : null,
       diagnostico_resumido: String(
         fb.diagnostico_resumido || 'Revise os critérios das 5 competências para fortalecer seu texto.'
       ),
-      perguntas_socraticas: Array.isArray(fb.perguntas_socraticas) && fb.perguntas_socraticas.length > 0
-        ? fb.perguntas_socraticas.slice(0, 4).map(String)
-        : ['Qual é a tese central que você quer defender e quais são os dois argumentos principais?'],
+      perguntas_socraticas:
+        Array.isArray(fb.perguntas_socraticas) && fb.perguntas_socraticas.length > 0
+          ? fb.perguntas_socraticas.slice(0, 4).map(String)
+          : ['Qual é a tese central que você quer defender e quais são os dois argumentos principais?'],
       foco_prioritario: String(fb.foco_prioritario || 'GERAL').toUpperCase(),
       proximo_passo: String(fb.proximo_passo || 'Ajuste o trecho apontado e reenvie para nova análise.')
     },
@@ -85,10 +96,17 @@ export function parseDualTutorResponse(rawContent) {
       nota_c3,
       nota_c4,
       nota_c5,
+      nivel_c1: parseLevel(ms.nivel_c1),
+      nivel_c2: parseLevel(ms.nivel_c2),
+      nivel_c3: parseLevel(ms.nivel_c3),
+      nivel_c4: parseLevel(ms.nivel_c4),
+      nivel_c5: parseLevel(ms.nivel_c5),
       nota_total,
       risco_nota_zero: riscoZero,
       motivo_zero: riscoZero ? String(ms.motivo_zero || 'Risco de anulação identificado') : null,
+      direitos_humanos_violados: Boolean(ms.direitos_humanos_violados),
       operadores_interparagrafos: Math.max(0, Number.parseInt(ms.operadores_interparagrafos, 10) || 0),
+      fuga_tema: Boolean(ms.fuga_tema),
       elementos_c5_presentes: {
         agente: Boolean(elementos.agente),
         acao: Boolean(elementos.acao),
@@ -97,6 +115,7 @@ export function parseDualTutorResponse(rawContent) {
         detalhamento: Boolean(elementos.detalhamento)
       },
       erros_categorizados: erros
-    }
+    },
+    auditoria: parsed.auditoria || null
   };
 }
