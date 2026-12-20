@@ -17,47 +17,14 @@
         <div class="welcome-logo">1000</div>
         <div>
           <h1>Estúdio de Redação ENEM</h1>
-          <p>Um editor inspirado no VS Code, com um tutor socrático ao lado. Do zero à nota 1000.</p>
+          <p>Uma IDE de redação inspirada no VS Code: editor com diagnósticos, histórico de versões e um tutor socrático que ensina a escrever — sem escrever por você.</p>
         </div>
       </div>
 
       <form id="welcomeForm" class="welcome-form" autocomplete="off">
-        <div class="auth-tabs" style="display:flex;gap:8px;margin-bottom:12px;">
-          <button type="button" id="authTabLogin" class="btn btn-primary" style="flex:1;">Entrar</button>
-          <button type="button" id="authTabRegister" class="btn btn-ghost" style="flex:1;">Criar conta</button>
-        </div>
-
-        <label class="field-label" for="welcomeUsername">Usuário ou e-mail</label>
-        <input id="welcomeUsername" class="text-input" maxlength="120" placeholder="Ex.: ana-2026" required />
-
-        <label class="field-label" for="welcomePassword">Senha</label>
-        <input id="welcomePassword" type="password" class="text-input" minlength="8" maxlength="100" placeholder="Mín. 8 chars (Aa1!)" required />
-
-        <div id="registerFields" class="hidden">
-          <label class="field-label" for="welcomeEmail">E-mail válido (para verificação)</label>
-          <input id="welcomeEmail" type="email" class="text-input" maxlength="160" placeholder="Ex.: ana@exemplo.com" />
-
-          <label class="field-label" for="welcomeName">Nome ou código de exibição</label>
-          <input id="welcomeName" class="text-input" maxlength="60" placeholder="Ex.: Ana" />
-
-          <label class="field-label">Seu nível hoje</label>
-          <div class="level-grid">
-            <label class="level-card">
-              <input type="radio" name="welcomeLevel" value="iniciante" checked />
-              <span class="level-title">Iniciante</span>
-              <span class="level-desc">Nunca ou quase nunca escrevi uma redação ENEM.</span>
-            </label>
-            <label class="level-card">
-              <input type="radio" name="welcomeLevel" value="intermediario" />
-              <span class="level-title">Intermediário</span>
-              <span class="level-desc">Já escrevo, mas ainda perco pontos em C2, C3 ou C5.</span>
-            </label>
-            <label class="level-card">
-              <input type="radio" name="welcomeLevel" value="avancado" />
-              <span class="level-title">Avançado</span>
-              <span class="level-desc">Quero lapidar os últimos detalhes para chegar a 1000.</span>
-            </label>
-          </div>
+        <div class="oauth-intro">
+          <strong>Entre para continuar</strong>
+          <span>O acesso ao estúdio é feito exclusivamente com sua conta Google.</span>
         </div>
 
         <label class="consent">
@@ -67,45 +34,14 @@
 
         <p id="welcomeError" class="welcome-error hidden"></p>
 
-        <button type="submit" id="welcomeSubmitBtn" class="btn btn-primary btn-block welcome-submit" disabled>
-          Entrar no estúdio <span data-icon="arrowRight"></span>
-        </button>
-
-        <div class="auth-divider"><span>ou entre com</span></div>
-
         <div class="oauth-grid" role="group" aria-label="Entrar com Google">
-          <button type="button" class="btn btn-oauth" id="oauthGoogleBtn" data-oauth="google" title="Entrar com Google">
+          <button type="button" class="btn btn-oauth btn-block welcome-submit" id="oauthGoogleBtn" data-oauth="google" title="Entrar com Google">
             <span data-icon="google"></span><span>Entrar com Google</span>
           </button>
         </div>
 
-        <div style="display:flex;justify-content:space-between;margin-top:2px;font-size:12px;">
-          <a href="#" id="openRecoveryBtn" style="color:var(--text-muted);text-decoration:underline;">Esqueci minha senha</a>
-        </div>
+        <p class="oauth-note">Sem cartão de crédito. Seu e-mail é verificado pelo próprio Google.</p>
       </form>
-
-      <div id="verifyEmailBox" class="welcome-form hidden" style="margin-top:12px;">
-        <p id="verifyIntro" style="font-size:13px;margin-bottom:8px;">Enviamos um código de 6 dígitos para <strong id="verifyEmailTarget"></strong>. Confira também a caixa de spam.</p>
-        <input id="verifyCodeInput" class="text-input" maxlength="6" inputmode="numeric" autocomplete="one-time-code" placeholder="Código de 6 dígitos" />
-        <p id="verifyError" class="welcome-error hidden"></p>
-        <div style="display:flex;gap:8px;margin-top:8px;">
-          <button type="button" id="verifyCodeBtn" class="btn btn-primary" style="flex:1;">Confirmar e-mail</button>
-          <button type="button" id="resendCodeBtn" class="btn btn-ghost">Reenviar</button>
-        </div>
-      </div>
-
-      <div id="recoveryBox" class="welcome-form hidden" style="margin-top:12px;">
-        <p style="font-size:13px;margin-bottom:8px;">Recuperação de conta</p>
-        <input id="recoveryEmailInput" type="email" class="text-input" placeholder="Seu e-mail cadastrado" />
-        <button type="button" id="sendRecoveryBtn" class="btn btn-ghost btn-block" style="margin-top:8px;">Enviar código</button>
-        <div id="recoveryResetFields" class="hidden" style="margin-top:8px;">
-          <input id="recoveryCodeInput" class="text-input" maxlength="6" placeholder="Código de 6 dígitos" />
-          <input id="recoveryNewPassInput" type="password" class="text-input" minlength="8" placeholder="Nova senha forte (Aa1!)" style="margin-top:6px;" />
-          <button type="button" id="confirmRecoveryBtn" class="btn btn-primary btn-block" style="margin-top:8px;">Redefinir senha</button>
-        </div>
-        <p id="recoveryMsg" class="welcome-error hidden"></p>
-        <button type="button" id="backToLoginBtn" class="btn btn-ghost btn-block" style="margin-top:8px;">Voltar ao login</button>
-      </div>
 
       <div id="privacyModal" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px;">
         <div style="background:var(--bg-alt);border:1px solid var(--border);border-radius:10px;max-width:560px;width:100%;padding:20px;max-height:80vh;overflow:auto;">
@@ -138,6 +74,10 @@
         <span class="titlebar-pill" id="titlebarProvider">Groq</span>
         <span class="titlebar-pill" id="titlebarLevel">Iniciante</span>
         <div class="titlebar-layout" role="group" aria-label="Layout do estúdio">
+          <button class="titlebar-icon-btn" id="toggleSplitBtn" type="button"
+            title="Visualização dividida (Ctrl+\)" aria-pressed="false"><span data-icon="split"></span></button>
+          <button class="titlebar-icon-btn" id="toggleZenBtn" type="button"
+            title="Modo foco (Ctrl+K Z)" aria-pressed="false"><span data-icon="zen"></span></button>
           <button class="titlebar-icon-btn" id="toggleExplorerBtn" type="button"
             title="Alternar explorador (Ctrl+B)" aria-pressed="true"><span data-icon="sidebar"></span></button>
           <button class="titlebar-icon-btn" id="toggleChatBtn" type="button"
@@ -149,8 +89,16 @@
     <div class="workbench" id="workbench">
       <div class="activitybar" id="activitybar">
         <div class="activity-top">
-          <button class="activity-btn active" data-view="explorer" title="Explorador de redações"><span
+          <button class="activity-btn active" data-view="explorer" title="Explorador de redações (Ctrl+Shift+E)"><span
               data-icon="files"></span></button>
+          <button class="activity-btn" data-view="search" title="Pesquisar em redações (Ctrl+Shift+F)"><span
+              data-icon="searchAll"></span></button>
+          <button class="activity-btn" data-view="outline" title="Estrutura da redação (Ctrl+Shift+O)"><span
+              data-icon="outline"></span></button>
+          <button class="activity-btn" data-view="history" title="Histórico de versões"><span
+              data-icon="git"></span></button>
+          <button class="activity-btn" data-view="extensions" title="Extensões e repertórios"><span
+              data-icon="extensions"></span></button>
           <button class="activity-btn" data-view="themes" title="Temas ENEM"><span data-icon="book"></span></button>
           <button class="activity-btn" data-view="stats" title="Estatísticas"><span data-icon="chart"></span></button>
           <button class="activity-btn" data-action="chat" title="Abrir tutor (Ctrl+Shift+I)"><span
@@ -178,6 +126,52 @@
             <div class="section-title">DOCUMENTO ATUAL</div>
             <div id="docMeta" class="doc-meta"></div>
           </div>
+        </section>
+
+        <section class="sidebar-view hidden" data-view="search">
+          <div class="sidebar-header">
+            <span>PESQUISAR</span>
+            <button class="icon-btn" id="clearSearchBtn" title="Limpar busca"><span data-icon="close"></span></button>
+          </div>
+          <div class="sidebar-section">
+            <input id="globalSearchInput" class="text-input" placeholder="Buscar em todas as redações…" autocomplete="off" />
+            <label class="search-option"><input id="globalSearchCase" type="checkbox" /> Diferenciar maiúsculas</label>
+          </div>
+          <div id="searchResults" class="search-results"></div>
+        </section>
+
+        <section class="sidebar-view hidden" data-view="outline">
+          <div class="sidebar-header">
+            <span>ESTRUTURA</span>
+            <button class="icon-btn" id="refreshOutlineBtn" title="Atualizar estrutura"><span data-icon="refresh"></span></button>
+          </div>
+          <div id="outlineList" class="outline-list"></div>
+          <div class="sidebar-section">
+            <div class="section-title">CHECKLIST ENEM</div>
+            <div id="outlineChecklist" class="outline-checklist"></div>
+          </div>
+        </section>
+
+        <section class="sidebar-view hidden" data-view="history">
+          <div class="sidebar-header">
+            <span>HISTÓRICO DE VERSÕES</span>
+            <button class="icon-btn" id="saveVersionBtn" title="Salvar ponto de restauração (Ctrl+S)"><span data-icon="save"></span></button>
+          </div>
+          <div class="sidebar-section">
+            <p class="hint">Cada salvamento cria um ponto de restauração. Compare com o texto atual e restaure se precisar.</p>
+          </div>
+          <div id="versionList" class="version-list"></div>
+        </section>
+
+        <section class="sidebar-view hidden" data-view="extensions">
+          <div class="sidebar-header">
+            <span>EXTENSÕES · REPERTÓRIOS</span>
+            <button class="icon-btn" id="refreshExtensionsBtn" title="Recarregar pacotes"><span data-icon="refresh"></span></button>
+          </div>
+          <div class="sidebar-section">
+            <p class="hint">Instale pacotes de repertório para receber fontes e ideias nas sugestões do editor e no console.</p>
+          </div>
+          <div id="extensionList" class="extension-list"></div>
         </section>
 
         <section class="sidebar-view hidden" data-view="themes">
@@ -227,12 +221,31 @@
             <label class="field-label" for="settingModel">Modelo (opcional)</label>
             <input id="settingModel" class="text-input" maxlength="120" placeholder="Ex.: qwen/qwen3.8-27b" />
 
+            <label class="field-label" for="settingEditorEngine">Motor do editor</label>
+            <select id="settingEditorEngine" class="text-input">
+              <option value="auto">Automático (Monaco no desktop, leve no celular)</option>
+              <option value="monaco">Monaco (motor do VS Code)</option>
+              <option value="light">Editor leve</option>
+            </select>
+            <p class="hint">O Monaco traz busca/substituição, multi-cursor, dobramento e squiggles nativos. O editor leve é usado no celular.</p>
+
             <label class="switch-row">
-              <span>Verificação em tempo real com IA</span>
+              <span>Tutor local ao vivo</span>
+              <input id="settingLiveCoach" type="checkbox" />
+            </label>
+            <p class="hint">Transforma os diagnósticos em perguntas socráticas enquanto você escreve, sem custo de IA.</p>
+
+            <label class="switch-row">
+              <span>Intervenções proativas do tutor</span>
+              <input id="settingTutorProactive" type="checkbox" />
+            </label>
+            <p class="hint">O tutor aparece em pausas longas com uma pergunta focada. Você pode dispensar.</p>
+
+            <label class="switch-row">
+              <span>Coach ao vivo com IA</span>
               <input id="settingLiveAi" type="checkbox" />
             </label>
-            <p class="hint">Usa a IA após uma pausa na digitação. As dicas locais continuam sempre ativas e não gastam
-              cota.</p>
+            <p class="hint">Depois de uma pausa na digitação, a IA complementa o tutor local com uma pergunta focada. Usa pouca cota e pode ser desligado a qualquer momento.</p>
 
             <label class="switch-row">
               <span>Salvar rascunho automaticamente</span>
@@ -242,6 +255,11 @@
             <label class="switch-row">
               <span>Mostrar minimapa</span>
               <input id="settingMinimap" type="checkbox" />
+            </label>
+
+            <label class="switch-row">
+              <span>Quebrar linhas automaticamente</span>
+              <input id="settingWordWrap" type="checkbox" />
             </label>
 
             <label class="field-label" for="settingFontSize">Tamanho da fonte: <span
@@ -280,6 +298,7 @@
 
       <main class="editor-group">
         <div class="tabs" id="tabs"></div>
+        <div class="breadcrumbs" id="breadcrumbs" aria-label="Localização na redação"></div>
         <div class="editor-area">
           <div class="doc-toolbar" id="docToolbar">
             <div class="doc-toolbar-left">
@@ -306,6 +325,8 @@
             </div>
           </div>
 
+          <div class="editor-split" id="editorSplit">
+            <div class="editor-pane primary">
           <div class="editor-container" id="editorContainer">
             <div class="editor-empty" id="editorEmpty">
               <div class="empty-card">
@@ -320,7 +341,8 @@
                 </div>
                 <div class="empty-tips">
                   <span><span data-icon="check"></span> Dicas em tempo real</span>
-                  <span><span data-icon="check"></span> Apontamentos por linha</span>
+                  <span><span data-icon="check"></span> Diagnósticos por linha</span>
+                  <span><span data-icon="check"></span> Histórico de versões</span>
                   <span><span data-icon="check"></span> Tutor socrático</span>
                 </div>
               </div>
@@ -330,7 +352,27 @@
               <textarea id="editorInput" class="editor-input" spellcheck="true" autocomplete="off"
                 autocapitalize="sentences" placeholder="Escreva aqui sua redação..."></textarea>
             </div>
+            <div id="monacoEditor" class="monaco-host hidden"></div>
+            <div class="find-bar hidden" id="findBar">
+              <input id="findInput" class="find-input" placeholder="Localizar…" autocomplete="off" spellcheck="false" />
+              <button class="find-btn" id="findPrevBtn" title="Ocorrência anterior">↑</button>
+              <button class="find-btn" id="findNextBtn" title="Próxima ocorrência">↓</button>
+              <input id="findReplaceInput" class="find-input" placeholder="Substituir por…" autocomplete="off" spellcheck="false" />
+              <button class="find-btn" id="replaceOneBtn" title="Substituir">Substituir</button>
+              <button class="find-btn" id="replaceAllBtn" title="Substituir todas">Tudo</button>
+              <button class="find-btn" id="findCloseBtn" title="Fechar (Esc)">✕</button>
+            </div>
             <canvas id="minimap" class="minimap" title="Minimapa"></canvas>
+          </div>
+            </div>
+            <div class="editor-pane secondary hidden" id="secondaryPane">
+              <div class="secondary-header">
+                <span class="secondary-title" id="secondaryTitle">Comparar</span>
+                <select id="secondarySelect" class="mini-select" title="O que comparar"></select>
+                <button class="icon-btn" id="closeSplitBtn" title="Fechar comparação"><span data-icon="close"></span></button>
+              </div>
+              <div class="secondary-body" id="secondaryBody"></div>
+            </div>
           </div>
 
           <div class="bottom-panel" id="bottomPanel">
@@ -338,6 +380,7 @@
               <div class="panel-tabs">
                 <button class="panel-tab active" data-panel="problems">Problemas <span class="badge"
                     id="problemsCount">0</span></button>
+                <button class="panel-tab" data-panel="terminal">Console</button>
                 <button class="panel-tab" data-panel="metrics">Métricas</button>
                 <button class="panel-tab" data-panel="output">Saída</button>
               </div>
@@ -349,6 +392,16 @@
             <div class="panel-body">
               <div class="panel-view" data-panel-view="problems">
                 <div id="problemsList" class="problems-list"></div>
+              </div>
+              <div class="panel-view hidden" data-panel-view="terminal">
+                <div class="terminal-view">
+                  <div id="terminalLog" class="terminal-log"></div>
+                  <div class="terminal-input-row">
+                    <span class="terminal-prompt">redacao ›</span>
+                    <input id="terminalInput" class="terminal-input" autocomplete="off" spellcheck="false"
+                      placeholder="Digite um comando (ex.: ajuda, competencia C1, tutor como amarro repertório?)" />
+                  </div>
+                </div>
               </div>
               <div class="panel-view hidden" data-panel-view="metrics">
                 <div id="metricsView" class="metrics-view" aria-live="polite"></div>
@@ -372,6 +425,21 @@
             <button class="icon-btn" id="closeChatBtn" title="Fechar tutor"><span data-icon="close"></span></button>
           </div>
         </div>
+        <div class="tutor-live hidden" id="tutorLive">
+          <div class="tutor-live-head">
+            <span class="tutor-live-dot"></span>
+            <span id="tutorLiveTitle">Tutor ao vivo</span>
+            <span class="tutor-live-focus" id="tutorLiveFocus"></span>
+          </div>
+          <div class="tutor-live-headline" id="tutorLiveHeadline"></div>
+          <div class="tutor-live-message" id="tutorLiveMessage"></div>
+          <div class="tutor-live-question" id="tutorLiveQuestion"></div>
+          <div class="tutor-live-actions">
+            <button id="tutorLiveGoBtn" class="ghost-btn" type="button">Ir para a linha</button>
+            <button id="tutorLiveAskBtn" class="ghost-btn" type="button">Perguntar ao tutor</button>
+            <button id="tutorLiveDismissBtn" class="ghost-btn" type="button">Dispensar</button>
+          </div>
+        </div>
         <div class="chat-context" id="chatContext">Tema livre • Completa • Iniciante</div>
         <div class="help-row">
           <label class="help-label" for="helpLevelSelect">Nível de ajuda</label>
@@ -384,6 +452,12 @@
           <button id="helpMoreBtn" class="help-more" type="button" title="Sobe um nível e pede mais ajuda ao tutor">+
             ajuda</button>
         </div>
+        <div class="tutor-quick-actions" id="tutorQuickActions" role="group" aria-label="Ações rápidas do tutor">
+          <button class="quick-chip" data-quick="error" type="button">Explicar meu erro</button>
+          <button class="quick-chip" data-quick="hint" type="button">Só uma pista</button>
+          <button class="quick-chip" data-quick="paragraph" type="button">Revisar parágrafo</button>
+          <button class="quick-chip" data-quick="thesis" type="button">Testar minha tese</button>
+        </div>
         <div class="chat-messages" id="chatMessages"></div>
         <div class="chat-suggestions" id="chatSuggestions"></div>
         <div class="chat-compose">
@@ -392,7 +466,7 @@
           <button id="chatSendBtn" class="btn btn-primary chat-send" title="Enviar"><span
               data-icon="send"></span></button>
         </div>
-        <div class="chat-footer">O tutor não escreve a redação por você. Ele guia com perguntas.</div>
+        <div class="chat-footer">O tutor não escreve a redação por você. Ele diagnostica, pergunta e acompanha cada parágrafo.</div>
       </aside>
     </div>
 
@@ -404,6 +478,8 @@
           problemas</span>
       </div>
       <div class="status-right">
+        <span class="status-item" id="statusEngine" title="Motor do editor ativo">Editor</span>
+        <span class="status-item" id="statusVersion" title="Abrir histórico de versões">v0</span>
         <span class="status-item" id="statusCursor">Ln 1, Col 1</span>
         <span class="status-item" id="statusWords">0 palavras</span>
         <span class="status-item" id="statusLines">~0 linhas</span>
@@ -413,6 +489,8 @@
         <span class="status-item status-online">● Tutor ON</span>
       </div>
     </footer>
+    <div id="coachNudge" class="coach-nudge hidden" role="status" aria-live="polite"></div>
+    <button id="zenExitBtn" class="zen-exit hidden" type="button">Sair do modo foco (Esc)</button>
   </div>
 
   <div id="menuDropdown" class="menu-dropdown hidden"></div>

@@ -5,7 +5,7 @@ Aplicação Full-Stack em **Node.js + Express** com frontend modular (ES Modules
 - **Banco:** SQLite nativo do Node.js por padrão (zero configuração) ou MySQL opcional.
 - **IA multi-provedor:** Groq, OpenAI, Gemini ou IA local (Ollama/LM Studio), trocável por variável de ambiente ou pela interface.
 - **Correção confiável:** a IA classifica competências e cita trechos; o **código** valida as evidências, aplica regras de nota zero e calcula a nota C1–C5 (0–1000) de forma determinística.
-- **Autenticação real:** cadastro com verificação de e-mail por código de 6 dígitos, login por usuário ou e-mail, recuperação de senha, logout que encerra a sessão e **login com Google**. Sessão em cookie `HttpOnly` assinado, restaurada via `/api/auth/me`.
+- **Autenticação real:** a interface oferece **login somente com Google** (OAuth 2.0/OpenID Connect). O backend mantém cadastro/verificação por e-mail, recuperação de senha e suporte opcional a GitHub/Apple para uso futuro. Sessão em cookie `HttpOnly` assinado, restaurada via `/api/auth/me`.
 - **Tabulação opcional:** métricas enviadas a uma planilha Google Sheets via Google Apps Script (webhook gratuito).
 
 > A nota exibida é uma **estimativa formativa**, não uma correção oficial do INEP.
@@ -33,21 +33,28 @@ Aplicação Full-Stack em **Node.js + Express** com frontend modular (ES Modules
 
 ## 1. Funcionalidades do estúdio
 
-### Editor e interface (estilo VS Code)
-- Editor próprio em `textarea` + backdrop sincronizado, gutter com números de linha, minimapa em canvas e contagem de palavras/linhas estimadas (~10 palavras por linha manuscrita).
-- **Linter determinístico em tempo real** (`public/js/lint.js`): estrutura, parágrafos, conectivos, repetições, informalidade, primeira pessoa, períodos longos, repertório de bolso, texto insuficiente/longo e sinais de conteúdo suspeito/injeção.
-- Abas de redações, explorador de arquivos, painel inferior com abas **Problemas / Métricas / Saída**, barra de status, menus e **paleta de comandos**.
-- **Layout ajustável:** botões no canto superior direito para mostrar/ocultar o **explorador** e o **tutor**; painéis redimensionáveis arrastando as alças laterais (duplo clique restaura a largura padrão; setas do teclado com a alça focada; `Shift` move de 48 em 48 px). Larguras persistidas no `localStorage`. Em telas ≤ 980 px os painéis funcionam como gavetas sobrepostas.
-- **Temas ENEM** oficiais (2023, 2024, 2025), tema inédito e tema personalizado; **etapas** completa, introdução, desenvolvimento ou conclusão.
-- **Nível do aluno** (iniciante, intermediário, avançado) adapta a linguagem do tutor.
-- **Nível de ajuda** no chat (1–4): 1) só perguntas; 2) perguntas + pistas; 3) explicação; 4) exemplo de outro texto — nunca reescrita da redação do aluno.
+### Editor e interface (IDE de redação estilo VS Code)
+- **Motor de edição:** Monaco Editor (o mesmo motor do VS Code) no desktop, carregado via CDN com fallback automático para o editor leve próprio (`textarea` + backdrop sincronizado + minimapa em canvas) no celular, em telas pequenas ou se a CDN falhar. A escolha do motor fica em Configurações → **Motor do editor** (`auto`, `monaco` ou `light`). No editor leve, minimapa, números de linha, destaque de problemas e busca/substituição continuam disponíveis.
+- **Linguagem `redacao` no Monaco:** destaque para conectivos, repertórios, citações e números; diagnósticos em tempo real (sublinhados com linha e trecho); hover; ações de código com lâmpada; dobramento de parágrafos; outline de símbolos; autocomplete de conectivos e de repertórios dos pacotes instalados.
+- **Linter determinístico em tempo real** (`public/js/lint.js` + `public/js/structure.js`): estrutura em parágrafos (introdução, D1, D2, conclusão), tese, repertório, conectivos, repetições, informalidade, primeira pessoa, períodos longos, repertório de bolso, texto insuficiente/longo e sinais de conteúdo suspeito/injeção. Os diagnósticos estruturais aparecem como problemas C1–C5 no painel e no editor.
+- **Tutor ao vivo híbrido** (`public/js/coach.js` + `POST /api/tutor/coach`): a camada local determinística transforma cada diagnóstico em uma pergunta socrática, pista e microtarefa sem custo de IA; o coach com IA complementa após pausas na digitação e em erros graves. O tutor aparece no painel direito (tutor ao vivo), em um aviso proativo em pausas longas e no ghost hint acima do editor — sempre sem escrever a redação pelo aluno.
+- **Ações rápidas do tutor:** entender o erro principal, pedir apenas uma pista, revisar o parágrafo do cursor e testar a tese.
+- **Activity bar com visões de IDE:** Explorador, Pesquisar em todas as redações (com destaque de ocorrências), Estrutura (outline por parágrafo + checklist ENEM), Histórico de versões, Extensões (pacotes de repertório), Temas ENEM, Estatísticas, Perfil e Configurações.
+- **Histórico de versões (source control da redação):** cada `Ctrl+S`/salvamento manual cria um ponto de restauração; a lista permite comparar com o texto atual, ver o diff e restaurar (guardando o texto anterior antes de substituir).
+- **Split view e modo foco (zen):** `Ctrl+\` abre a comparação lado a lado (diff do Monaco ou diff unificado com números de linha) e escolhe a versão-base; `Ctrl+K Z` esconde barras e painéis para escrita focada; `Esc` sai do zen.
+- **Console adaptado:** painel **Console** com comandos como `ajuda`, `tema`, `estrutura`, `diagnostico`, `competencia C5`, `conectivos`, `repertorio`, `meta`, `tutor <pergunta>`, `versoes`, `extensoes`, `salvar`, `verificar`, `buscar <termo>`, `split`, `zen`, `limpar` e `sobre`, com histórico de comandos (↑/↓).
+- **Navegação e busca:** breadcrumbs com tema/etapa/parágrafo/linha, contagem de palavras e linhas, abas de redações, abertura rápida de arquivos (`Ctrl+P`), busca no editor (`Ctrl+F`/`Ctrl+H`) e substituição no editor leve.
+- **Painel inferior:** abas **Problemas / Console / Métricas / Saída**, com contadores e navegação para a linha do diagnóstico.
+- **Layout ajustável:** botões no topo para split, zen, explorador e tutor; painéis redimensionáveis arrastando as alças laterais (duplo clique restaura; setas com a alça focada; `Shift` = passo maior). Larguras persistidas no `localStorage`. Em telas ≤ 980 px os painéis funcionam como gavetas sobrepostas.
+- **Temas ENEM** oficiais (2023, 2024, 2025), tema inédito e tema personalizado; **etapas** completa, introdução, desenvolvimento ou conclusão. O tema “Tema livre ENEM” é apenas rascunho e não é tema verificável oficial.
+- **Nível do aluno** (iniciante, intermediário, avançado) adapta a linguagem do tutor; **nível de ajuda** no chat (1–4): 1) só perguntas; 2) perguntas + pistas; 3) explicação; 4) exemplo de outro texto — nunca reescrita da redação.
 - **Começar do zero:** aula socrática sobre estrutura, regras e primeiro passo da etapa escolhida.
-- **Verificar com o tutor:** calcula C1–C5, mostra onde perdeu pontos, prioridades, seção de coesão (C4), proposta de intervenção (C5), evolução em relação à última versão, deltas por competência, “o que mudou desde a última versão”, métricas de confiança e “dicas em tempo real” opcionais com IA.
+- **Verificar com o tutor:** calcula C1–C5, mostra onde perdeu pontos, prioridades, seção de coesão (C4), proposta de intervenção (C5), evolução em relação à última versão, deltas por competência, “o que mudou desde a última versão”, métricas de confiança e diagnóstico por linha. A nota exibida é uma estimativa formativa.
 - **Estatísticas:** médias por competência, maior dificuldade, erros recorrentes e painel completo.
-- **Configurações:** provedor/modelo de IA, IA em tempo real, autosave, minimapa, tamanho da fonte, textos motivadores (usados apenas para detectar cópia, nunca enviados ao Sheets), webhook e redefinição de dados locais.
+- **Configurações:** provedor/modelo de IA, motor do editor, tutor local ao vivo, intervenções proativas, coach ao vivo com IA, autosave, minimapa, quebra de linhas, tamanho da fonte, textos motivadores (usados apenas para detectar cópia, nunca enviados ao Sheets), webhook e redefinição de dados locais.
 - **Perfil:** edição de nome/nível, exportação de dados (`.json`), exportação da redação (`.txt`) e logout.
-- **Aba de login, cadastro e verificação:** login por **usuário ou e-mail**; botão **Entrar com Google** para login social; recuperação de senha por código; o frontend valida a sessão real no servidor (`/api/auth/me`) ao carregar e o **Sair** chama `/api/auth/logout` para limpar o cookie de sessão.
-- Tema “Tema livre ENEM” é apenas rascunho: **não** é tema verificável oficial.
+- **Login Google-only na interface:** a tela inicial exibe somente **Entrar com Google**, com aceite de termos/privacidade; o frontend valida a sessão real no servidor (`/api/auth/me`) ao carregar e o **Sair** chama `/api/auth/logout` para limpar o cookie de sessão.
+- **Extensões/pacotes de repertório:** instale pacotes por eixo para habilitar fontes no autocomplete do Monaco e nas sugestões/console do tutor.
 
 ---
 
@@ -64,11 +71,16 @@ public/
   js/
     api.js                 Cliente HTTP da API
     app.js                 Controlador da UI (login, editor, chat, métricas, layout, atalhos)
-    dom.js                 Utilitários de DOM/ícones
-    editor.js              Editor (textarea + backdrop + minimapa)
+    dom.js                 Utilidades de DOM/ícones
+    editor.js              Editor leve (textarea + backdrop + minimapa) e fábrica Monaco/leve
+    monaco.js              Integração Monaco: linguagem redacao, provedores, editor e diff
+    structure.js           Análise estrutural ENEM (parágrafos, tese, repertório, lacunas)
+    coach.js               Tutor local determinístico (perguntas, pistas, microtarefas)
+    lint.js                Linter local determinístico integrado à estrutura
+    diff.js                Diff de linhas (LCS) e diff unificado
+    terminal.js            Comandos puros do console adaptado
     icons.js               Ícones SVG
-    lint.js                Linter local determinístico
-    store.js               Estado local (redações, configurações, larguras) em localStorage
+    store.js               Estado local (redações, configurações, versões, larguras) em localStorage
 src/
   server.js                Bootstrap HTTP em 0.0.0.0:$PORT + logs de banco/provedor
   app.js                   Express, helmet/CSP, CORS, rate limits, montagem de rotas
@@ -340,6 +352,7 @@ Sem `SHEETS_WEBHOOK_URL`, o webhook é ignorado (`skipped`) e a avaliação cont
 | `GET` | `/api/knowledge/exemplos` | Redações nota 1000 comentadas |
 | `GET` | `/api/tutor/providers` | Provedores de IA configurados |
 | `POST` | `/api/tutor/analyze` | Análise socrática. Corpo: `mode` (`verify`, `chat`, `aula`, `live`), `essayText`, `theme`, `etapa`, `level`, `nivelAjuda`, `question`, `provider`, `model`, `motivators` etc. |
+| `POST` | `/api/tutor/coach` | Coach ao vivo: recebe `essayText`, `tema`, `etapa`, `nivelAluno`, `nivelAjuda`, `currentLine`, `selection`, `diagnostics`, `localCoach` e retorna `coach` socrático curto (pergunta, pista, microtarefa) sem calcular nota |
 | `GET` | `/api/metrics/dashboard` | Resumo, médias, erros recorrentes e recentes (**requer sessão**) |
 | `POST` | `/api/metrics/test-webhook` | Dispara evento de teste ao Sheets (**requer sessão**) |
 
@@ -353,13 +366,20 @@ Rate limits: `/api` global (120/min), `/api/tutor` (20/min), `/api/auth` (30/15 
 | --- | --- |
 | `Ctrl+Enter` | Verificar redação com o tutor |
 | `Ctrl+Shift+P` | Abrir paleta de comandos |
+| `Ctrl+P` | Abrir arquivo rapidamente (quick open) |
 | `Ctrl+B` | Alternar explorador |
+| `Ctrl+Shift+E` | Abrir explorador de redações |
+| `Ctrl+Shift+F` | Pesquisar em todas as redações |
+| `Ctrl+Shift+O` | Abrir estrutura/outline da redação |
 | `Ctrl+Shift+I` | Alternar painel do tutor/chat |
-| `Ctrl+J` | Recolher/expandir painel inferior (Problemas/Métricas/Saída) |
+| `Ctrl+J` | Recolher/expandir painel inferior (Problemas/Console/Métricas/Saída) |
 | `Ctrl+N` | Nova redação |
 | `Ctrl+,` | Abrir configurações |
-| `Ctrl+S` | Salvar estado localmente (autosave já ativo) |
-| `Esc` | Fechar menus/modais |
+| `Ctrl+S` | Criar ponto de restauração no histórico (e salvar estado local) |
+| `Ctrl+F` / `Ctrl+H` | Localizar / localizar e substituir no editor (no Monaco usa a busca nativa) |
+| `Ctrl+\` | Alternar visualização dividida (comparação de versões) |
+| `Ctrl+K Z` | Alternar modo foco (zen) |
+| `Esc` | Fechar menus/modais/busca ou sair do modo foco |
 | Setas nas alças de redimensionar | Ajustar largura; `Shift` = passo maior; duplo clique restaura |
 
 ---
@@ -370,8 +390,9 @@ Rate limits: `/api` global (120/min), `/api/tutor` (20/min), `/api/auth` (30/15 
 npm test
 ```
 
-Suíte atual: **67 testes** em `tests/` usando `node:test`, cobrindo:
+Suíte atual: **75 testes** em `tests/` usando `node:test`, cobrindo:
 
+- estrutura da redação, tutor local, diff de versões, histórico/restauração, console adaptado e prompt/parser/rota do coach ao vivo;
 - parser de resposta da IA (JSON duplo, blocos markdown, notas e alertas);
 - validação de evidências/citações e consistência nota ↔ apontamentos;
 - scoring determinístico, regras de nota zero, coesão C4, fuga ao tema, etapas parciais e C5;

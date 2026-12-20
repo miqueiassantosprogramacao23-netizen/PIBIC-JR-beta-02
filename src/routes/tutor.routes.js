@@ -4,13 +4,15 @@ import { createAIProvider, listProvidersStatus } from '../ai/provider-factory.js
 import {
   buildSystemPrompt,
   buildUserMessages,
+  buildCoachSystemPrompt,
+  buildCoachUserMessages,
   normalizeHelpLevel,
   normalizeStudentLevel,
   normalizeTutorMode,
   PROMPT_VERSION,
   MATRIZ_VERSION
 } from '../ai/prompt-builder.js';
-import { parseDualTutorResponse } from '../ai/response-parser.js';
+import { parseDualTutorResponse, parseCoachResponse } from '../ai/response-parser.js';
 import { runEvaluationPipeline } from '../ai/evaluation-pipeline.js';
 import { dispatchSheetsWebhook } from '../integrations/sheets-webhook.js';
 
@@ -63,6 +65,89 @@ export function createTutorRouter({ config, repository }) {
       promptVersion: PROMPT_VERSION,
       matrizVersion: MATRIZ_VERSION
     });
+  });
+
+  router.post('/coach', async (req, res, next) => {
+    try {
+      const {
+        tema = '',
+        etapa = 'completa',
+        essayText = '',
+        nivelAluno = 'intermediario',
+        nivelAjuda = 2,
+        provider: overrideProvider,
+        model: overrideModel,
+        currentLine = '',
+        selection = '',
+        diagnostics = [],
+        localCoach = null
+      } = req.body || {};
+
+      const essay = String(essayText || '');
+      if (!essay.trim()) {
+        return res.status(400).json({ error: 'Envie o texto da redação para o coach ao vivo.' });
+      }
+      if (essay.length > MAX_ESSAY_CHARS) {
+        return res.status(413).json({
+          error: `O texto excede o limite de ${MAX_ESSAY_CHARS} caracteres.`
+        });
+      }
+
+      const normalizedStage = VALID_STAGES.has(etapa) ? etapa : 'completa';
+      const normalizedLevel = normalizeStudentLevel(nivelAluno);
+      const normalizedHelp = normalizeHelpLevel(nivelAjuda);
+      const aiProvider = createAIProvider(config, overrideProvider, overrideModel);
+
+      const localDiagnosis = localCoach && typeof localCoach === 'object'
+        ? {
+            headline: String(localCoach.headline || '').slice(0, 100),
+            focus: String(localCoach.focus || 'GERAL').slice(0, 8),
+            code: String(localCoach.code || '').slice(0, 60),
+            line: Number(localCoach.line) || null
+          }
+        : null;
+
+      const systemPrompt = buildCoachSystemPrompt({
+        etapa: normalizedStage,
+        tema,
+        nivelAluno: normalizedLevel,
+        nivelAjuda: normalizedHelp,
+        localDiagnosis
+      });
+      const messages = buildCoachUserMessages({
+        essayText: essay,
+        etapa: normalizedStage,
+        currentLine,
+        selection,
+        diagnostics
+      });
+
+      const aiResult = await generateWithRetry(aiProvider, {
+        systemPrompt,
+        messages,
+        temperature: Math.min(0.4, Number(config.ai.temperature) + 0.1),
+        maxTokens: Math.min(Number(config.ai.maxTokens) || 600, 520),
+        seed: config.ai.seed
+      });
+
+      const fallback = localCoach && typeof localCoach === 'object' ? localCoach : {};
+      const coach = parseCoachResponse(aiResult.content, fallback);
+      if (coach.line != null) {
+        const maxLine = Math.max(1, essay.split(/\r?\n/).length);
+        coach.line = Math.min(Math.max(1, coach.line), maxLine);
+      }
+
+      return res.json({
+        mode: 'coach',
+        coach,
+        provider: aiResult.provider,
+        model: aiResult.model,
+        latencyMs: aiResult.latencyMs,
+        usage: aiResult.usage || null
+      });
+    } catch (error) {
+      return next(error);
+    }
   });
 
   router.post('/analyze', async (req, res, next) => {

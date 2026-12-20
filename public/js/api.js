@@ -77,7 +77,14 @@ export const api = {
   themes: () => fetchJson('/api/knowledge/temas'),
   connectives: () => fetchJson('/api/knowledge/conectivos'),
   matriz: () => fetchJson('/api/knowledge/matriz'),
+  repertorios: () => fetchJson('/api/knowledge/repertorios'),
   dashboard: () => fetchJson('/api/metrics/dashboard'),
+  coach: (payload) =>
+    fetchJson('/api/tutor/coach', {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify(payload)
+    }),
   analyze: (payload) =>
     fetchJson('/api/tutor/analyze', {
       method: 'POST',

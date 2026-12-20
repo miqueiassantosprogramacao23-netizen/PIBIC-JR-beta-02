@@ -1,3 +1,5 @@
+import { analyzeStructure } from './structure.js';
+
 const FALLBACK_CONNECTIVES = {
   interparagrafos: {
     desenvolvimento_1: ['Em primeira análise', 'Sob essa ótica', 'Em primeiro plano', 'A princípio', 'Nesse sentido'],
@@ -435,6 +437,36 @@ export function lintEssay({ text = '', stage = 'completa', connectives = null } 
         line: c5.line
       });
     }
+  }
+
+  // Estrutura da redação: papéis dos parágrafos, tese e repertório.
+  const structure = analyzeStructure(source, stage);
+  const existingCodes = new Set(problems.map((problem) => problem.code));
+  for (const issue of structure.issues) {
+    if (existingCodes.has(issue.code) && !issue.code.startsWith('PARAGRAFO_')) continue;
+    if (issue.code.startsWith('PARAGRAFO_')) {
+      const already = problems.some(
+        (problem) => problem.code === issue.code && problem.line === issue.line
+      );
+      if (already) continue;
+    }
+    add({
+      severity: issue.severity,
+      competencia: issue.code === 'SEM_REPERTORIO' ? 'C2' : 'C3',
+      code: issue.code,
+      message: issue.message,
+      line: issue.line,
+      hint:
+        issue.code === 'SEM_TESE'
+          ? 'Tese = posição + dois eixos. Termine a introdução anunciando o que será defendido.'
+          : issue.code === 'SEM_REPERTORIO'
+            ? 'Use uma lei, autor, obra ou dado e explique o que ele revela sobre o problema.'
+            : issue.code === 'PARAGRAFO_CURTO'
+              ? 'Desenvolva a ideia com causa, exemplo e consequência antes de mudar de parágrafo.'
+              : issue.code === 'PARAGRAFO_LONGO'
+                ? 'Divida o parágrafo ou corte o que não sustenta o argumento principal.'
+                : null
+    });
   }
 
   // Prompt injection (o backend também isola o texto)

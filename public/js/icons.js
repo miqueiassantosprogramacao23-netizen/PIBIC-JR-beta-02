@@ -39,5 +39,18 @@ export const icons = {
   menu: svg('<path d="M4 6h16M4 12h16M4 18h16"/>'),
   arrowRight: svg('<path d="M5 12h14"/><path d="M13 6l6 6-6 6"/>'),
   bookOpen: svg('<path d="M12 6c-2-1.6-4.5-2-7-2v14c2.5 0 5 .4 7 2 2-1.6 4.5-2 7-2V4c-2.5 0-5 .4-7 2z"/><path d="M12 6v14"/>'),
+  outline: svg('<path d="M4 6h3M4 12h3M4 18h3"/><path d="M10 6h10M10 12h8M10 18h10"/>'),
+  searchAll: svg('<circle cx="10.5" cy="10.5" r="6"/><path d="M19 19l-4.2-4.2"/><path d="M4 20h7"/>'),
+  git: svg('<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="9" r="2"/><path d="M6 7v10M6 15c0-4 12-2 12-4"/>'),
+  history: svg('<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/><path d="M4 5v4h4"/>'),
+  extensions: svg('<path d="M4 8h4V4a2 2 0 1 1 4 0v4h4v4h4a2 2 0 1 1 0 4h-4v4h-4v-4H8v4H4z"/>'),
+  terminal: svg('<rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M7 9l3 3-3 3M13 15h4"/>'),
+  split: svg('<rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M12 4v16"/>'),
+  zen: svg('<path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/>'),
+  lightbulb: svg('<path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/>'),
+  saveVersion: svg('<path d="M5 3h11l3 3v15H5z"/><path d="M8 3v6h8V3M8 21v-7h8v7"/><circle cx="18" cy="5" r="2"/>'),
+  diff: svg('<path d="M6 4v16M18 4v16"/><path d="M4 8h4M16 8h4M4 16h4M16 16h4"/>'),
+  paragraph: svg('<path d="M7 4h10M7 8h10M7 12h6"/><path d="M17 12v8"/>'),
+  closeSmall: svg('<path d="M7 7l10 10M17 7L7 17"/>'),
   google: `<svg class="icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.27-4.74 3.27-8.1z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.29-2.65l-3.57-2.77c-.98.66-2.23 1.06-3.72 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84A11 11 0 0 0 12 23z"/><path fill="#FBBC05" d="M5.84 14.11A6.6 6.6 0 0 1 5.49 12c0-.73.13-1.44.35-2.11V7.05H2.18A11 11 0 0 0 1 12c0 1.77.43 3.45 1.18 4.95l3.66-2.84z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1A11 11 0 0 0 2.18 7.05l3.66 2.84C6.71 7.31 9.14 5.38 12 5.38z"/></svg>`
 };

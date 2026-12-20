@@ -32,13 +32,18 @@ export const DEFAULT_SETTINGS = {
   provider: '',
   model: '',
   liveAi: false,
+  liveCoach: true,
+  tutorProactive: true,
+  editorEngine: 'auto',
   fontSize: 15,
   minimap: true,
   autosave: true,
   recordToSheets: true,
   motivators: '',
   helpLevel: 1,
-  panelOpen: true
+  panelOpen: true,
+  extensions: [],
+  wordWrap: true
 };
 
 function defaults() {
@@ -142,7 +147,8 @@ export function createEssay({ theme, themeId = null, stage = 'completa', fileNam
     createdAt: now,
     updatedAt: now,
     lastAnalysis: null,
-    bestScore: null
+    bestScore: null,
+    versions: []
   };
 }
 
@@ -190,4 +196,61 @@ export function touchEssay(essay) {
 export function shortTheme(text, max = 46) {
   const value = String(text || 'Tema livre ENEM');
   return value.length > max ? `${value.slice(0, max - 1)}…` : value;
+}
+
+/* ------------------------------------------------------------------ */
+/* Histórico de versões (o "source control" da redação)                */
+/* ------------------------------------------------------------------ */
+
+export function ensureVersions(essay) {
+  if (!essay) return [];
+  if (!Array.isArray(essay.versions)) essay.versions = [];
+  return essay.versions;
+}
+
+/**
+ * Cria um ponto de restauração se o texto mudou desde a última versão.
+ * As versões mais recentes ficam primeiro. O limite evita estourar o
+ * localStorage sem perder o histórico recente.
+ */
+export function snapshotEssay(essay, { label = 'Rascunho salvo', force = false, limit = 30 } = {}) {
+  if (!essay) return null;
+  const versions = ensureVersions(essay);
+  const text = String(essay.text || '');
+  const latest = versions[0];
+  if (!force && latest && latest.text === text) return null;
+
+  const version = {
+    id: uid('ver'),
+    at: new Date().toISOString(),
+    label: String(label || 'Rascunho salvo').slice(0, 60),
+    text,
+    words: text.trim() ? text.trim().split(/\s+/).length : 0,
+    stage: essay.stage || 'completa',
+    theme: essay.theme || 'Tema livre ENEM'
+  };
+  versions.unshift(version);
+  if (versions.length > limit) versions.length = limit;
+  return version;
+}
+
+export function findVersion(essay, versionId) {
+  return ensureVersions(essay).find((version) => version.id === versionId) || null;
+}
+
+export function restoreEssayVersion(essay, versionId) {
+  const version = findVersion(essay, versionId);
+  if (!version) return null;
+  snapshotEssay(essay, { label: 'Antes de restaurar versão' });
+  essay.text = String(version.text || '');
+  touchEssay(essay);
+  return version;
+}
+
+export function versionTime(version) {
+  try {
+    return new Date(version.at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  } catch {
+    return '—';
+  }
 }

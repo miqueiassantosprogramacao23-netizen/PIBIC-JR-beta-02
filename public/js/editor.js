@@ -9,6 +9,7 @@ function rank(severity) {
 
 export class EssayEditor {
   constructor({ textarea, backdrop, minimap, onChange, onCursor }) {
+    this.engine = 'light';
     this.textarea = textarea;
     this.backdrop = backdrop;
     this.minimap = minimap;
@@ -19,23 +20,30 @@ export class EssayEditor {
     this.lineEls = [];
     this.activeLine = 1;
     this.minimapEnabled = true;
+    this.wordWrap = true;
+    this._cleanup = [];
     this.bind();
     this.observe();
     this.render();
   }
 
   bind() {
-    this.textarea.addEventListener('input', () => {
+    const on = (target, type, handler) => {
+      target.addEventListener(type, handler);
+      this._cleanup.push(() => target.removeEventListener(type, handler));
+    };
+
+    on(this.textarea, 'input', () => {
       this.value = this.textarea.value;
       this.render();
       this.onChange?.(this.value);
     });
 
-    this.textarea.addEventListener('scroll', () => this.syncScroll());
+    on(this.textarea, 'scroll', () => this.syncScroll());
 
     const cursorEvent = () => this.updateCursor();
-    this.textarea.addEventListener('click', cursorEvent);
-    this.textarea.addEventListener('keyup', (event) => {
+    on(this.textarea, 'click', cursorEvent);
+    on(this.textarea, 'keyup', (event) => {
       if (
         event.key.startsWith('Arrow') ||
         ['Home', 'End', 'PageUp', 'PageDown', 'Enter', 'Tab'].includes(event.key)
@@ -43,14 +51,14 @@ export class EssayEditor {
         cursorEvent();
       }
     });
-    this.textarea.addEventListener('select', cursorEvent);
-    this.textarea.addEventListener('focus', cursorEvent);
-    document.addEventListener('selectionchange', () => {
+    on(this.textarea, 'select', cursorEvent);
+    on(this.textarea, 'focus', cursorEvent);
+    on(document, 'selectionchange', () => {
       if (document.activeElement === this.textarea) cursorEvent();
     });
 
     if (this.minimap) {
-      this.minimap.addEventListener('pointerdown', (event) => this.handleMinimapPointer(event));
+      on(this.minimap, 'pointerdown', (event) => this.handleMinimapPointer(event));
     }
   }
 
@@ -75,10 +83,169 @@ export class EssayEditor {
     }
     this.render();
     if (focus) this.textarea.focus();
+    this.updateCursor();
+  }
+
+  focusEnd({ focus = true } = {}) {
+    const end = this.value.length;
+    this.textarea.setSelectionRange(end, end);
+    if (focus) this.textarea.focus();
+    this.updateCursor();
   }
 
   getValue() {
     return this.textarea.value;
+  }
+
+  focus() {
+    this.textarea.focus();
+  }
+
+  isFocused() {
+    return document.activeElement === this.textarea;
+  }
+
+  getCursor() {
+    const { line, col } = this.computeCursor();
+    return {
+      line,
+      col,
+      words: countWords(this.value),
+      lines: estimateLines(this.value)
+    };
+  }
+
+  getSelectionText() {
+    const start = this.textarea.selectionStart ?? 0;
+    const end = this.textarea.selectionEnd ?? 0;
+    if (end <= start) return '';
+    return this.value.slice(start, end);
+  }
+
+  getCurrentLineText() {
+    const { line } = this.computeCursor();
+    return this.value.split('\n')[line - 1] || '';
+  }
+
+  insertText(text) {
+    const start = this.textarea.selectionStart ?? this.value.length;
+    const end = this.textarea.selectionEnd ?? start;
+    this.textarea.setRangeText(String(text ?? ''), start, end, 'end');
+    this.value = this.textarea.value;
+    this.render();
+    this.onChange?.(this.value);
+    this.textarea.focus();
+  }
+
+  selectAll() {
+    this.textarea.focus();
+    this.textarea.select();
+  }
+
+  openFind() {
+    this.textarea.focus();
+  }
+
+  openReplace() {
+    this.textarea.focus();
+  }
+
+  undo() {
+    this.textarea.focus();
+    document.execCommand?.('undo');
+  }
+
+  redo() {
+    this.textarea.focus();
+    document.execCommand?.('redo');
+  }
+
+  layout() {
+    this.syncDimensions();
+    this.drawMinimap();
+  }
+
+  findNext(query, { backward = false, caseSensitive = false } = {}) {
+    const needle = String(query || '');
+    if (!needle) return false;
+    const haystack = caseSensitive ? this.value : this.value.toLowerCase();
+    const target = caseSensitive ? needle : needle.toLowerCase();
+    const start = this.textarea.selectionStart ?? 0;
+    const end = this.textarea.selectionEnd ?? start;
+    let index;
+    if (backward) {
+      const before = haystack.lastIndexOf(target, Math.max(0, start - 1));
+      index = before >= 0 ? before : haystack.lastIndexOf(target);
+    } else {
+      index = haystack.indexOf(target, end);
+      if (index < 0) index = haystack.indexOf(target);
+    }
+    if (index < 0) return false;
+    this.textarea.focus();
+    this.textarea.setSelectionRange(index, index + needle.length);
+    const before = this.value.slice(0, index);
+    const line = before.split('\n').length;
+    const el = this.lineEls[line - 1];
+    if (el) {
+      const top = el.offsetTop;
+      const viewTop = this.textarea.scrollTop;
+      const viewBottom = viewTop + this.textarea.clientHeight;
+      if (top < viewTop + 24) this.textarea.scrollTop = Math.max(0, top - 24);
+      else if (top + el.offsetHeight > viewBottom - 24) {
+        this.textarea.scrollTop = Math.max(0, top - this.textarea.clientHeight + 48);
+      }
+    }
+    this.syncScroll();
+    return true;
+  }
+
+  replaceCurrent(query, replacement) {
+    const needle = String(query || '');
+    if (!needle) return false;
+    const selected = this.getSelectionText();
+    if (selected.toLowerCase() !== needle.toLowerCase()) {
+      if (!this.findNext(needle)) return false;
+    }
+    const start = this.textarea.selectionStart ?? 0;
+    const end = this.textarea.selectionEnd ?? start;
+    this.textarea.setRangeText(String(replacement ?? ''), start, end, 'end');
+    this.value = this.textarea.value;
+    this.render();
+    this.onChange?.(this.value);
+    return true;
+  }
+
+  replaceAll(query, replacement) {
+    const needle = String(query || '');
+    if (!needle) return 0;
+    const re = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+    let count = 0;
+    const next = this.value.replace(re, () => {
+      count += 1;
+      return String(replacement ?? '');
+    });
+    if (count === 0) return 0;
+    this.setValue(next);
+    this.onChange?.(next);
+    return count;
+  }
+
+  setWordWrap(enabled) {
+    this.wordWrap = Boolean(enabled);
+    if (this.backdrop) {
+      this.backdrop.style.whiteSpace = this.wordWrap ? 'pre-wrap' : 'pre';
+      this.backdrop.style.overflowWrap = this.wordWrap ? 'break-word' : 'normal';
+    }
+    if (this.textarea) {
+      this.textarea.style.whiteSpace = this.wordWrap ? 'pre-wrap' : 'pre';
+      this.textarea.style.overflowWrap = this.wordWrap ? 'break-word' : 'normal';
+    }
+  }
+
+  dispose() {
+    this.resizeObserver?.disconnect();
+    for (const cleanup of this._cleanup || []) cleanup();
+    this._cleanup = [];
   }
 
   setProblems(problems) {
@@ -301,4 +468,31 @@ export class EssayEditor {
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
     ctx.strokeRect(0.5, viewTop + 0.5, width - 1, Math.max(1, viewHeight - 1));
   }
+}
+
+/**
+ * Cria o editor adequado ao dispositivo:
+ * - desktop: tenta o Monaco (motor real do VS Code) via CDN;
+ * - celular, tela pequena, modo "leve" ou falha de rede: editor próprio.
+ */
+export async function createEssayEditor(options = {}) {
+  const { engine = 'auto', monacoHost, minimapHost, onEngineFallback, ...rest } = options;
+  if (engine !== 'light' && typeof window !== 'undefined') {
+    try {
+      const monacoModule = await import('./monaco.js');
+      if (engine === 'monaco' || monacoModule.monacoEligible()) {
+        const monaco = await monacoModule.loadMonaco();
+        const instance = new monacoModule.MonacoEssayEditor({
+          ...rest,
+          monaco,
+          host: monacoHost
+        });
+        return instance;
+      }
+    } catch (error) {
+      console.warn('Monaco indisponível; usando editor leve.', error);
+      onEngineFallback?.(error);
+    }
+  }
+  return new EssayEditor({ ...rest, minimap: minimapHost });
 }

@@ -17,7 +17,7 @@
 3. Definido `openai/gpt-oss-20b` como modelo padrão Groq de referência, evitando usar por padrão um modelo marcado como Preview. O usuário ainda pode selecionar outro modelo suportado.
 4. Corrigido envio da chave Gemini: agora usa o header `x-goog-api-key`, em vez de colocar a chave na URL.
 5. Evitado repetir automaticamente chamadas que retornam HTTP 429 nos provedores Gemini e OpenAI-compatíveis, pois isso tende a consumir tentativas sem resolver a cota excedida.
-6. Ajustado o visual da workbench para se aproximar mais do VS Code: activity bar escura, abas, painel inferior, barra de status, minimapa e proporções refinadas. O editor continua sendo um editor web próprio, não o Monaco/VS Code original.
+6. Workbench evoluída para uma IDE de redação estilo VS Code: Monaco Editor no desktop (com linguagem `redacao`, diagnósticos, hover, code actions, folding, outline e autocomplete) e editor leve próprio no celular/fallback; activity bar com busca global, estrutura, histórico de versões, extensões, temas e estatísticas; breadcrumbs, split view com diff, modo foco/zen, console de comandos, tutor ao vivo local + IA e pacotes de repertório.
 7. Criado guia passo a passo para executar no Linux Mint e validar API/banco.
 8. Adicionada validação explícita para impedir configuração inválida de `DB_ENGINE`.
 9. A interface/API não apresenta mais Ollama em `localhost` como configurado quando o app está em produção no Render.
@@ -27,13 +27,15 @@
 13. Criado `scripts/setup-tidb.js` (`npm run db:setup`) para criar o banco e importar `database/schema.sql` no TiDB Cloud usando `.env.tidb` local (ignorado pelo Git).
 14. Criado guia de implantação, limitações, segurança e privacidade.
 15. ZIP de entrega deve excluir `.env`, `.env.tidb`, banco de dados de desenvolvimento, `.git` e `node_modules`.
+16. Adicionados módulos de IDE (`structure.js`, `coach.js`, `diff.js`, `terminal.js`, `monaco.js`), endpoint `POST /api/tutor/coach` (prompt/parser próprios) e testes em `tests/ide.test.js`.
+17. Tela de login simplificada para **Google-only** na interface, com consentimento, aviso de privacidade e restauração de sessão via `/api/auth/me`; o backend preserva os fluxos opcionais.
 
 ## Testes executados
 
-- Suíte completa `npm test`: **67 testes aprovados, 0 falhas**.
+- Suíte completa `npm test`: **75 testes aprovados, 0 falhas** (inclui estrutura, coach local, diff, histórico, console, prompt/parser e rota `/api/tutor/coach`).
 - `node --check` nos arquivos JavaScript alterados: aprovado.
 - Testes de OAuth com mocks (sem credenciais reais): status dos provedores, `state` assinado, perfis Google/GitHub, validação do `id_token` RS256 da Apple, vínculo por e-mail verificado e rejeição de e-mail não verificado.
-- Smoke test local: servidor iniciado em porta isolada, `/api/health` respondeu com banco conectado, `/api/knowledge/temas` retornou o catálogo e `/` respondeu HTTP 200 com o botão **Entrar com Google**.
+- Smoke test local: servidor iniciado em porta isolada, `/api/health` respondeu com banco conectado, `/api/knowledge/temas` retornou o catálogo, `/` respondeu HTTP 200 com o shell da IDE e o botão **Entrar com Google**, e `POST /api/tutor/coach` foi validado ponta a ponta com provedor simulado.
 - As dependências são instaladas com `npm ci`; o ZIP de entrega continua sem `node_modules`.
 
 ## Pendências que não devem ser mascaradas
