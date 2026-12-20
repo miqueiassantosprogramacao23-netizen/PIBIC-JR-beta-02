@@ -402,4 +402,4 @@ Suíte atual: **75 testes** em `tests/` usando `node:test`, cobrindo:
 - seguro de tentativas (lockout, cooldown), envio de e-mail com Resend/Brevo (fetch simulado) e rollback em falha;
 - provedores de IA, base de conhecimento, SQLite (schema, avaliação, dashboard), API e webhook.
 
-Documentação complementar: `docs/REVISAO_TECNICA.md` e `plano_melhorias_tutor_socratico_enem.md`.
+Documentação complementar: `docs/RELATORIO_PIBIC_JR.md` (relatório de acompanhamento do PIBIC Jr), `docs/DIARIO_DE_BORDO.md` (registro cronológico de decisões e entregas), `docs/REVISAO_TECNICA.md` e `plano_melhorias_tutor_socratico_enem.md`.
