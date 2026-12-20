@@ -1,6 +1,14 @@
 import { Router } from 'express';
 import { listProvidersStatus } from '../ai/provider-factory.js';
+import { getOAuthProvidersStatus } from '../auth/oauth.js';
 import { getEmailStatus } from '../services/email.service.js';
+
+export function isEphemeralSqlite(config) {
+  if (config.db.engine !== 'sqlite') return false;
+  const path = String(config.db.sqlitePath || '');
+  if (path === ':memory:' || path.startsWith('/tmp/')) return true;
+  return config.nodeEnv === 'production' && Boolean(process.env.RENDER);
+}
 
 export function createHealthRouter({ config, dbAdapter }) {
   const router = Router();
@@ -24,7 +32,8 @@ export function createHealthRouter({ config, dbAdapter }) {
       database: {
         engine: dbStatus.engine,
         connected: Boolean(dbStatus.connected),
-        error: dbStatus.error || null
+        error: dbStatus.error || null,
+        ephemeral: isEphemeralSqlite(config)
       },
       ai: {
         activeProvider: config.ai.provider,
@@ -32,6 +41,9 @@ export function createHealthRouter({ config, dbAdapter }) {
       },
       webhook: {
         configured: Boolean(config.webhook.url)
+      },
+      oauth: {
+        providers: getOAuthProvidersStatus(config)
       },
       email: getEmailStatus(config),
       timestamp: new Date().toISOString()

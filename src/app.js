@@ -12,6 +12,7 @@ import { createKnowledgeRouter } from './routes/knowledge.routes.js';
 import { createTutorRouter } from './routes/tutor.routes.js';
 import { createMetricsRouter } from './routes/metrics.routes.js';
 import { createAuthRouter } from './routes/auth.routes.js';
+import { createOAuthRouter } from './routes/oauth.routes.js';
 import { optionalAuth, requireAuth } from './auth/auth.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -73,6 +74,7 @@ export function createApp(config) {
 
   app.use('/api', apiLimiter);
   app.use('/api', createHealthRouter({ config, dbAdapter }));
+  app.use('/api/auth/oauth', authLimiter, createOAuthRouter({ config, repository }));
   app.use('/api/auth', authLimiter, createAuthRouter({ config, repository }));
   app.use('/api/knowledge', createKnowledgeRouter({ repository }));
   app.use('/api/tutor', aiLimiter, optionalAuth(config), createTutorRouter({ config, repository }));

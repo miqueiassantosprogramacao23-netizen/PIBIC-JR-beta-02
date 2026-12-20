@@ -18,6 +18,16 @@ const server = app.listen(config.port, HOST, async () => {
       ? `[Tutor ENEM IC] Banco (${db.engine}) conectado com sucesso`
       : `[Tutor ENEM IC] Aviso banco (${db.engine}): ${db.error}`
   );
+  const ephemeralSqlite =
+    config.db.engine === 'sqlite' &&
+    (config.db.sqlitePath === ':memory:' ||
+      String(config.db.sqlitePath || '').startsWith('/tmp/') ||
+      (config.nodeEnv === 'production' && Boolean(process.env.RENDER)));
+  if (ephemeralSqlite) {
+    console.warn(
+      '[Tutor ENEM IC] AVISO: SQLite em armazenamento efêmero. Contas e redações serão perdidas ao reiniciar/redeployar. Para produção, use DB_ENGINE=mysql com DATABASE_URL ou um disco persistente.'
+    );
+  }
 });
 
 server.on('error', (error) => {

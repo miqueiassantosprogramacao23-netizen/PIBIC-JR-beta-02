@@ -34,8 +34,12 @@ export function generateVerificationCode() {
 
 const fallbackSecret = randomBytes(32).toString('hex');
 
-function getSecret(config) {
+export function getAuthSecret(config) {
   return config?.authSecret || process.env.AUTH_SECRET || fallbackSecret;
+}
+
+function getSecret(config) {
+  return getAuthSecret(config);
 }
 
 export function hashPassword(password) {

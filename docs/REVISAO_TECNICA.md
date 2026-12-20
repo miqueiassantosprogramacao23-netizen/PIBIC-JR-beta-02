@@ -6,7 +6,8 @@
 - Base de conhecimento JSON para matriz C1–C5, conectivos, repertórios e exemplos de redações.
 - Pipeline de avaliação valida evidências citadas pelo modelo e recalcula notas por regras determinísticas.
 - Integrações de IA: Groq, Gemini, OpenAI compatível e endpoint local compatível com OpenAI.
-- Persistência local SQLite e alternativa MySQL.
+- Persistência SQLite local e MySQL; em produção no Render Free, o `render.yaml` usa **TiDB Cloud Starter** (MySQL compatível, sem disco efêmero).
+- Autenticação real com scrypt, sessão em cookie `HttpOnly` assinado, verificação de e-mail, recuperação de senha, logout no servidor e **login com Google** via OAuth 2.0/OpenID Connect (a interface exibe somente o Google; o backend mantém suporte opcional a GitHub/Apple).
 - Integração opcional com Google Apps Script/Sheets para registrar métricas sem enviar o texto integral da redação.
 
 ## Ajustes feitos nesta revisão
@@ -19,28 +20,30 @@
 6. Ajustado o visual da workbench para se aproximar mais do VS Code: activity bar escura, abas, painel inferior, barra de status, minimapa e proporções refinadas. O editor continua sendo um editor web próprio, não o Monaco/VS Code original.
 7. Criado guia passo a passo para executar no Linux Mint e validar API/banco.
 8. Adicionada validação explícita para impedir configuração inválida de `DB_ENGINE`.
-6. A interface/API não apresenta mais Ollama em `localhost` como configurado quando o app está em produção no Render.
-7. Renomeado `mysqlConnected` para `databaseConnected`, pois o projeto padrão usa SQLite.
-8. Configurado `render.yaml` para Render Web Service gratuito e armazenamento SQLite temporário em `/tmp`.
-9. Criado guia de implantação, limitações, segurança e privacidade.
-10. ZIP de entrega deve excluir `.env`, banco de dados de desenvolvimento, `.git` e `node_modules`.
+9. A interface/API não apresenta mais Ollama em `localhost` como configurado quando o app está em produção no Render.
+10. Renomeado `mysqlConnected` para `databaseConnected`, pois o projeto padrão local usa SQLite.
+11. Configurado `render.yaml` para Render Web Service gratuito com banco MySQL no TiDB Cloud Starter (porta `4000`, `DB_SSL=true`); o SQLite continua sendo o padrão local.
+12. Implementada autenticação real, logout no servidor, restauração de sessão via `/api/auth/me`, verificação/recuperação por e-mail e login com Google.
+13. Criado `scripts/setup-tidb.js` (`npm run db:setup`) para criar o banco e importar `database/schema.sql` no TiDB Cloud usando `.env.tidb` local (ignorado pelo Git).
+14. Criado guia de implantação, limitações, segurança e privacidade.
+15. ZIP de entrega deve excluir `.env`, `.env.tidb`, banco de dados de desenvolvimento, `.git` e `node_modules`.
 
 ## Testes executados
 
-- Suíte completa `npm test`: 44 testes aprovados, 0 falhas nesta revisão.
-- `node --check` em todos os arquivos JavaScript: aprovado.
-- As dependências foram recuperadas do pacote original apenas para executar a suíte neste ambiente; o ZIP de entrega continua sem `node_modules`. Faça `npm ci` no computador do usuário para uma instalação limpa.
-- Smoke test após as alterações: servidor iniciado em porta isolada, `/api/health` respondeu com SQLite conectado, `/api/knowledge/temas` retornou o catálogo e `/` respondeu HTTP 200.
+- Suíte completa `npm test`: **67 testes aprovados, 0 falhas**.
+- `node --check` nos arquivos JavaScript alterados: aprovado.
+- Testes de OAuth com mocks (sem credenciais reais): status dos provedores, `state` assinado, perfis Google/GitHub, validação do `id_token` RS256 da Apple, vínculo por e-mail verificado e rejeição de e-mail não verificado.
+- Smoke test local: servidor iniciado em porta isolada, `/api/health` respondeu com banco conectado, `/api/knowledge/temas` retornou o catálogo e `/` respondeu HTTP 200 com o botão **Entrar com Google**.
+- As dependências são instaladas com `npm ci`; o ZIP de entrega continua sem `node_modules`.
 
 ## Pendências que não devem ser mascaradas
 
-1. Persistência durável no Render: SQLite em filesystem efêmero não é banco de produção.
-2. Autenticação e autorização: ainda não há contas e separação segura de dados por estudante.
-3. Teste real de ponta a ponta com chaves Groq/Gemini novas e válidas: depende das credenciais do proprietário.
-4. Testes em navegador real (desktop/mobile), acessibilidade e avaliação de usabilidade com participantes.
-5. Revisão pedagógica das notas estimadas por professores/corretores; algoritmo não é corretor oficial do INEP.
-6. Verificação documental e licenças/fontes de todos os textos de exemplo antes de publicar.
-7. O modelo local via Ollama não pode apontar para `localhost` do notebook quando o backend está no Render.
+1. Contas antigas perdidas no Render Free (SQLite em `/tmp`) não são recuperáveis sem uma cópia local do banco; novas contas ficam persistentes no TiDB Cloud Starter.
+2. Teste real de ponta a ponta com chaves Groq/Gemini e credenciais Google OAuth válidas depende das credenciais do proprietário (os fluxos estão cobertos por mocks/testes).
+3. Testes em navegador real (desktop/mobile), acessibilidade e avaliação de usabilidade com participantes.
+4. Revisão pedagógica das notas estimadas por professores/corretores; algoritmo não é corretor oficial do INEP.
+5. Verificação documental e licenças/fontes de todos os textos de exemplo antes de publicar.
+6. O modelo local via Ollama não pode apontar para `localhost` do notebook quando o backend está no Render.
 
 ## Nota científica
 

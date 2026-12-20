@@ -71,6 +71,16 @@ export class SqliteEssayRepository {
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
       );
 
+      CREATE TABLE IF NOT EXISTS oauth_accounts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        provider TEXT NOT NULL,
+        provider_user_id TEXT NOT NULL,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        email TEXT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        UNIQUE(provider, provider_user_id)
+      );
+
       CREATE TABLE IF NOT EXISTS essay_themes (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         slug TEXT NOT NULL UNIQUE,
@@ -312,6 +322,41 @@ export class SqliteEssayRepository {
     db.prepare(
       'UPDATE users SET email_verified = 1, verification_code_hash = NULL, verification_expires_at = NULL WHERE id = ?'
     ).run(userId);
+  }
+
+  async findOAuthAccount(provider, providerUserId) {
+    const db = this.getDb();
+    const row = db
+      .prepare(
+        `SELECT id, provider, provider_user_id, user_id, email, created_at
+         FROM oauth_accounts WHERE provider = ? AND provider_user_id = ?`
+      )
+      .get(provider, providerUserId);
+    if (!row) return null;
+    return {
+      id: row.id,
+      provider: row.provider,
+      providerUserId: row.provider_user_id,
+      userId: row.user_id,
+      email: row.email,
+      createdAt: row.created_at
+    };
+  }
+
+  async createOAuthAccount({ provider, providerUserId, userId, email = null }) {
+    const db = this.getDb();
+    try {
+      db.prepare(
+        `INSERT INTO oauth_accounts (provider, provider_user_id, user_id, email)
+         VALUES (?, ?, ?, ?)`
+      ).run(provider, providerUserId, userId, email || null);
+    } catch (error) {
+      // Corrida no primeiro login: outra requisição já vinculou a mesma conta.
+      const existing = await this.findOAuthAccount(provider, providerUserId);
+      if (existing) return existing;
+      throw error;
+    }
+    return this.findOAuthAccount(provider, providerUserId);
   }
 
   async deleteUserById(userId) {

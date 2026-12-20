@@ -147,6 +147,67 @@ function postJson(baseUrl, path, body, headers = {}) {
   });
 }
 
+test('Logout limpa o cookie e permite entrar novamente com usuário ou e-mail', async () => {
+  const config = getConfig({
+    NODE_ENV: 'development',
+    DB_ENGINE: 'sqlite',
+    SQLITE_PATH: ':memory:',
+    AUTH_SECRET: 'logout-test-secret'
+  });
+  const app = createApp(config);
+  const server = app.listen(0);
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const reg = await postJson(baseUrl, '/api/auth/register', {
+      username: 'joao.login',
+      email: 'joao.login@example.com',
+      password: 'Password1!',
+      displayName: 'João'
+    });
+    assert.equal(reg.status, 201);
+    const regJson = await reg.json();
+
+    const verify = await postJson(baseUrl, '/api/auth/verify-email', {
+      email: 'joao.login@example.com',
+      code: regJson.devCode
+    });
+    assert.equal(verify.status, 200);
+    const sessionCookie = verify.headers.get('set-cookie');
+    assert.ok(sessionCookie);
+
+    const me = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Cookie: sessionCookie.split(';')[0] }
+    });
+    assert.equal(me.status, 200);
+
+    const logout = await postJson(
+      baseUrl,
+      '/api/auth/logout',
+      {},
+      { Cookie: sessionCookie.split(';')[0] }
+    );
+    assert.equal(logout.status, 200);
+    assert.match(logout.headers.get('set-cookie'), /Max-Age=0/);
+
+    const loginByUser = await postJson(baseUrl, '/api/auth/login', {
+      username: 'joao.login',
+      password: 'Password1!'
+    });
+    assert.equal(loginByUser.status, 200);
+    assert.equal((await loginByUser.json()).user.username, 'joao.login');
+
+    const loginByEmail = await postJson(baseUrl, '/api/auth/login', {
+      username: 'JOAO.LOGIN@example.com',
+      password: 'Password1!'
+    });
+    assert.equal(loginByEmail.status, 200);
+    assert.equal((await loginByEmail.json()).user.email, 'joao.login@example.com');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await app.locals.dbAdapter.close();
+  }
+});
+
 test('Em produção sem provedor de e-mail, cadastro/reenvio/recuperação retornam 503 claro', async () => {
   const config = getConfig({
     NODE_ENV: 'production',

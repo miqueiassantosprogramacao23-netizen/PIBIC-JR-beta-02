@@ -413,14 +413,50 @@ function confirmDialog({ title, message, confirmLabel = 'Confirmar', danger = fa
 /* Login / perfil                                                      */
 /* ------------------------------------------------------------------ */
 
+function profileFromUser(user, fallbackLevel = 'iniciante') {
+  const local = state.profile && state.profile.id === user.id ? state.profile : {};
+  return {
+    ...local,
+    id: user.id,
+    username: user.username,
+    email: user.email || local.email || '',
+    name: local.name || user.displayName || user.username,
+    level: local.level || user.level || fallbackLevel,
+    role: user.role || local.role || 'student',
+    createdAt: local.createdAt || new Date().toISOString()
+  };
+}
+
+function oauthErrorMessage(code, providerParam) {
+  const labels = { google: 'Google', github: 'GitHub', apple: 'Apple' };
+  const providerLabel = labels[String(providerParam || '').toLowerCase()] || 'o provedor social';
+  const messages = {
+    provider_not_configured: `O login com ${providerLabel} ainda não está configurado neste servidor. Configure as credenciais OAuth no ambiente (por exemplo, GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET) e reinicie o serviço.`,
+    access_denied: 'Login social cancelado ou permissão negada.',
+    provider_denied: 'O provedor social não autorizou o login. Tente novamente.',
+    invalid_state: 'A sessão de login social expirou ou é inválida. Tente novamente.',
+    missing_code: 'O provedor social não retornou o código de autorização. Tente novamente.',
+    provider_invalid: 'Provedor de login social inválido.',
+    provider_rejected: 'O provedor social recusou a autenticação. Tente novamente.',
+    provider_unreachable: 'Não foi possível conectar ao provedor social. Tente novamente.',
+    provider_invalid_token: 'Não foi possível validar a resposta do provedor social.',
+    provider_invalid_profile: 'O provedor social não retornou os dados necessários para entrar.',
+    email_unverified: `Seu e-mail no ${providerLabel} não está verificado. Verifique-o no provedor e tente novamente.`,
+    email_missing: `O ${providerLabel} não forneceu um e-mail para criar sua conta.`,
+    oauth_failed: 'Não foi possível concluir o login social. Tente novamente.'
+  };
+  return messages[code] || messages.oauth_failed;
+}
+
 function initWelcome() {
   hydrateIcons(document);
-  if (state.profile) {
-    enterApp();
-    return;
+  const urlParams = new URLSearchParams(window.location.search);
+  const oauthError = urlParams.get('auth_error');
+  const oauthProviderParam = urlParams.get('provider');
+  const oauthSuccess = urlParams.get('auth') === 'success';
+  if (oauthError || oauthSuccess) {
+    window.history.replaceState(null, '', window.location.pathname);
   }
-  $('welcomeScreen').classList.remove('hidden');
-  $('appShell').classList.add('hidden');
 
   let authMode = 'login';
   const tabLogin = $('authTabLogin');
@@ -429,6 +465,7 @@ function initWelcome() {
 
   const setAuthMode = (mode) => {
     authMode = mode;
+    $('welcomeError').classList.add('hidden');
     if (mode === 'register') {
       tabRegister.className = 'btn btn-primary';
       tabLogin.className = 'btn btn-ghost';
@@ -449,6 +486,45 @@ function initWelcome() {
   consentCheckbox.addEventListener('change', () => {
     submitBtn.disabled = !consentCheckbox.checked;
   });
+
+  const oauthButtons = Array.from(document.querySelectorAll('[data-oauth]'));
+  const setWelcomeError = (message) => {
+    const el = $('welcomeError');
+    if (!el) return;
+    el.textContent = message;
+    el.classList.remove('hidden');
+  };
+  let oauthStatus = {};
+  api
+    .authProviders()
+    .then((data) => {
+      oauthStatus = data?.providers || {};
+      for (const btn of oauthButtons) {
+        const info = oauthStatus[btn.dataset.oauth];
+        if (!info) continue;
+        if (!info.configured) {
+          btn.classList.add('oauth-unavailable');
+          btn.title = `${info.label} não está configurado neste servidor`;
+        }
+      }
+    })
+    .catch(() => {});
+  for (const btn of oauthButtons) {
+    btn.addEventListener('click', () => {
+      const provider = btn.dataset.oauth;
+      if (!consentCheckbox.checked) {
+        setWelcomeError('Você precisa aceitar os termos e a Política de Privacidade.');
+        return;
+      }
+      const info = oauthStatus[provider];
+      if (info && info.configured === false) {
+        setWelcomeError(oauthErrorMessage('provider_not_configured', provider));
+        return;
+      }
+      btn.disabled = true;
+      window.location.href = `/api/auth/oauth/${provider}`;
+    });
+  }
 
   $('openPrivacyBtn').addEventListener('click', (e) => {
     e.preventDefault();
@@ -514,13 +590,7 @@ function initWelcome() {
     btn.disabled = true;
     try {
       const data = await api.verifyEmail({ email: pendingVerifyEmail, code });
-      state.profile = {
-        id: data.user.id,
-        username: data.user.username,
-        name: data.user.displayName || data.user.username,
-        level: data.user.level || 'iniciante',
-        createdAt: new Date().toISOString()
-      };
+      state.profile = profileFromUser(data.user);
       persist();
       clearInterval(resendTimer);
       enterApp();
@@ -648,13 +718,7 @@ function initWelcome() {
         }
       }
       const data = await api.login({ username, password });
-      state.profile = {
-        id: data.user.id,
-        username: data.user.username,
-        name: data.user.displayName || data.user.username,
-        level: data.user.level || level,
-        createdAt: new Date().toISOString()
-      };
+      state.profile = profileFromUser(data.user, level);
       persist();
       enterApp();
     } catch (err) {
@@ -669,6 +733,37 @@ function initWelcome() {
       error.classList.remove('hidden');
     }
   });
+
+  // Restaura a sessão real do servidor (cookie HttpOnly), não apenas o perfil local.
+  (async () => {
+    let sessionRestored = false;
+    try {
+      const data = await api.me();
+      if (data?.user) {
+        state.profile = profileFromUser(data.user);
+        persist();
+        enterApp();
+        sessionRestored = true;
+      }
+    } catch (err) {
+      if (err.status === 401) {
+        if (state.profile) {
+          state.profile = null;
+          persist();
+        }
+      } else if (state.profile) {
+        setWelcomeError('Não foi possível validar sua sessão com o servidor. Tente novamente.');
+      }
+    }
+    if (sessionRestored) return;
+    $('welcomeScreen').classList.remove('hidden');
+    $('appShell').classList.add('hidden');
+    if (oauthError) {
+      setWelcomeError(oauthErrorMessage(oauthError, oauthProviderParam));
+    } else if (oauthSuccess) {
+      setWelcomeError('Login social concluído, mas não foi possível recuperar sua sessão. Entre novamente.');
+    }
+  })();
 }
 
 function enterApp() {
@@ -778,6 +873,12 @@ async function refreshHealth() {
       } · webhook ${webhook ? 'configurado' : 'desligado'}.`,
       'success'
     );
+    if (data?.database?.ephemeral) {
+      addOutput(
+        'Atenção: o banco SQLite está em armazenamento efêmero — contas podem ser perdidas ao reiniciar o serviço. Em produção, configure MySQL (DATABASE_URL) ou disco persistente.',
+        'warn'
+      );
+    }
   } catch (error) {
     online = false;
     addOutput(`Servidor indisponível: ${error.message}`, 'error');
@@ -2730,13 +2831,18 @@ function showAbout() {
   });
 }
 
-function logout() {
+async function logout() {
   confirmDialog({
-    title: 'Sair do perfil',
-    message: 'Sair deste perfil local? Suas redações continuam salvas neste navegador.',
+    title: 'Sair da conta',
+    message: 'Encerrar sua sessão neste navegador? Suas redações locais continuam salvas aqui.',
     confirmLabel: 'Sair',
     danger: true,
-    onConfirm: () => {
+    onConfirm: async () => {
+      try {
+        await api.logout();
+      } catch (error) {
+        console.warn('Não foi possível encerrar a sessão no servidor:', error.message);
+      }
       state.profile = null;
       persist();
       window.location.reload();

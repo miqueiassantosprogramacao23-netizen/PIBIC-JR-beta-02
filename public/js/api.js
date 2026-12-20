@@ -32,6 +32,7 @@ const jsonHeaders = { 'Content-Type': 'application/json' };
 export const api = {
   health: () => fetchJson('/api/health'),
   me: () => fetchJson('/api/auth/me'),
+  authProviders: () => fetchJson('/api/auth/providers'),
   login: (payload) =>
     fetchJson('/api/auth/login', {
       method: 'POST',

@@ -13,6 +13,7 @@ import {
   verifyPasswordDummy
 } from '../auth/auth.js';
 import { createAttemptGuard, createCooldownStore } from '../auth/login-guard.js';
+import { getOAuthProvidersStatus } from '../auth/oauth.js';
 import {
   isEmailConfigured,
   sendPasswordResetEmail,
@@ -109,6 +110,10 @@ export function createAuthRouter({
       return { configured: true, sent: false, error };
     }
   };
+
+  router.get('/providers', (_req, res) => {
+    return res.json({ providers: getOAuthProvidersStatus(config) });
+  });
 
   router.post('/register', registerLimiter, async (req, res, next) => {
     try {

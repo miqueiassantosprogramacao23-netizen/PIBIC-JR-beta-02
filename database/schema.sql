@@ -26,6 +26,17 @@ CREATE TABLE IF NOT EXISTS users (
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB;
 
+CREATE TABLE IF NOT EXISTS oauth_accounts (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  provider VARCHAR(32) NOT NULL,
+  provider_user_id VARCHAR(190) NOT NULL,
+  user_id CHAR(36) NOT NULL,
+  email VARCHAR(160) NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_oauth_provider_user (provider, provider_user_id),
+  CONSTRAINT fk_oauth_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
 -- 1. Catálogo de temas de treino (ENEM oficiais e inéditos)
 CREATE TABLE IF NOT EXISTS essay_themes (
   id INT AUTO_INCREMENT PRIMARY KEY,

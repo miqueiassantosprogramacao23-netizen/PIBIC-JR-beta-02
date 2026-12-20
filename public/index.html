@@ -71,7 +71,15 @@
           Entrar no estúdio <span data-icon="arrowRight"></span>
         </button>
 
-        <div style="display:flex;justify-content:space-between;margin-top:10px;font-size:12px;">
+        <div class="auth-divider"><span>ou entre com</span></div>
+
+        <div class="oauth-grid" role="group" aria-label="Entrar com Google">
+          <button type="button" class="btn btn-oauth" id="oauthGoogleBtn" data-oauth="google" title="Entrar com Google">
+            <span data-icon="google"></span><span>Entrar com Google</span>
+          </button>
+        </div>
+
+        <div style="display:flex;justify-content:space-between;margin-top:2px;font-size:12px;">
           <a href="#" id="openRecoveryBtn" style="color:var(--text-muted);text-decoration:underline;">Esqueci minha senha</a>
         </div>
       </form>

@@ -131,6 +131,40 @@ export class EssayRepository {
     );
   }
 
+  async findOAuthAccount(provider, providerUserId) {
+    const [rows] = await this.pool.query(
+      `SELECT id, provider, provider_user_id, user_id, email, created_at
+       FROM oauth_accounts WHERE provider = ? AND provider_user_id = ?`,
+      [provider, providerUserId]
+    );
+    const row = rows[0];
+    if (!row) return null;
+    return {
+      id: row.id,
+      provider: row.provider,
+      providerUserId: row.provider_user_id,
+      userId: row.user_id,
+      email: row.email,
+      createdAt: row.created_at
+    };
+  }
+
+  async createOAuthAccount({ provider, providerUserId, userId, email = null }) {
+    try {
+      await this.pool.query(
+        `INSERT INTO oauth_accounts (provider, provider_user_id, user_id, email)
+         VALUES (?, ?, ?, ?)`,
+        [provider, providerUserId, userId, email || null]
+      );
+    } catch (error) {
+      if (error?.code !== 'ER_DUP_ENTRY') throw error;
+      const existing = await this.findOAuthAccount(provider, providerUserId);
+      if (existing) return existing;
+      throw error;
+    }
+    return this.findOAuthAccount(provider, providerUserId);
+  }
+
   async deleteUserById(userId) {
     await this.pool.query('DELETE FROM users WHERE id = ?', [userId]);
   }

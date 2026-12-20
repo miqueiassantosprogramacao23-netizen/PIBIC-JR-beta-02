@@ -76,7 +76,29 @@ export function getConfig(env = process.env) {
       url: env.SHEETS_WEBHOOK_URL || '',
       secret: env.SHEETS_WEBHOOK_SECRET || ''
     },
+    oauth: buildOAuthConfig(env),
     email: buildEmailConfig(env)
+  };
+}
+
+export function buildOAuthConfig(env) {
+  return {
+    baseUrl: (env.APP_URL || env.RENDER_EXTERNAL_URL || '').replace(/\/+$/, ''),
+    google: {
+      clientId: env.GOOGLE_CLIENT_ID || '',
+      clientSecret: env.GOOGLE_CLIENT_SECRET || ''
+    },
+    github: {
+      clientId: env.GITHUB_CLIENT_ID || '',
+      clientSecret: env.GITHUB_CLIENT_SECRET || ''
+    },
+    apple: {
+      clientId: env.APPLE_CLIENT_ID || '',
+      clientSecret: env.APPLE_CLIENT_SECRET || '',
+      teamId: env.APPLE_TEAM_ID || '',
+      keyId: env.APPLE_KEY_ID || '',
+      privateKey: String(env.APPLE_PRIVATE_KEY || '').replace(/\\n/g, '\n')
+    }
   };
 }
 

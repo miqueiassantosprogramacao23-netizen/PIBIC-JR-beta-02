@@ -12,9 +12,19 @@ services:
       - key: AUTH_SECRET
         generateValue: true
       - key: DB_ENGINE
-        value: sqlite
-      - key: SQLITE_PATH
-        value: /tmp/enem_tutor.db
+        value: mysql
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        value: "4000"
+      - key: DB_USER
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: DB_NAME
+        value: enem_tutor_ic
+      - key: DB_SSL
+        value: "true"
       - key: AI_PROVIDER
         value: groq
       - key: AI_MODEL
@@ -42,4 +52,10 @@ services:
       - key: SMTP_USER
         sync: false
       - key: SMTP_PASS
+        sync: false
+      - key: APP_URL
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
         sync: false

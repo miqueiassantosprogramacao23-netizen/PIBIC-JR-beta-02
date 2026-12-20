@@ -1,93 +1,384 @@
-# Tutor Socrático — Redação ENEM Nota 1000 (Projeto IC Jr)
+# Estúdio de Redação ENEM — Tutor Socrático (Projeto IC Jr)
 
-Aplicação Full-Stack em **Node.js + Express + MySQL** com arquitetura **Multi-Provedor de IA** (Groq, Gemini, OpenAI e IA Local via Ollama/LM Studio) e tabulação gratuita de métricas em **Google Sheets** via **Google Apps Script** (substituindo o Make sem limite de 1.000 operações/mês).
+Aplicação Full-Stack em **Node.js + Express** com frontend modular (ES Modules, sem bundler) inspirado no **VS Code** e um **tutor socrático de redação ENEM** que guia o aluno com perguntas, pistas e explicações — **sem nunca escrever a redação por ele**.
 
-## Estrutura do Projeto
-- `knowledge-base/`: Matriz oficial do INEP (C1–C5), conectivos C4, repertórios temáticos, redações reais Nota 1000 comentadas (2023, 2024 e 2025) e guia do System Prompt Socrático.
-- `src/ai/`: Factory multi-provedor (`groq`, `openai`, `gemini`, `local`), seletor enxuto de contexto para caber nos **8.000 TPM do tier gratuito da Groq**, parser duplo JSON (`feedback_aluno` + `metricas_sistema`).
-- `src/ai/evaluation-pipeline.js`: pós-processamento determinístico — valida citações, aplica regras de nota zero, converte níveis (0–5) em pontos oficiais (0–200), garante consistência entre nota e apontamentos e calcula faixa de confiança.
-- `database/schema.sql`: Schema MySQL compatível com **MySQL Workbench** (local) e bancos MySQL em nuvem (Aiven/TiDB/Clever Cloud) para produção no Render.
-- `integrations/google-apps-script/Code.gs`: Webhook receptor gratuito para gravar avaliações e erros por competência no Google Sheets.
-- `public/`: Estúdio de Redação em estilo VS Code (editor com gutter/minimapa, explorador, abas, painel de problemas/métricas, chat socrático, paleta de comandos e configurações).
-
-### Pipeline de avaliação (P0 de confiabilidade)
-1. O modelo **classifica** cada competência em nível 0–5 e cita trechos literais.
-2. O código valida cada citação por substring (tolerando acento/caixa/pontuação) e **descarta** apontamentos sem evidência real.
-3. Regras eliminatórias são decididas no código: texto vazio/≤7 linhas, fuga ao tema, cópia dos motivadores e proposta que viola direitos humanos.
-4. As notas são calculadas por uma função determinística com travas de coerência (C5 incompleta, C4 sem operador interparágrafo, C1 com erro grave).
-5. Toda competência abaixo de 200 recebe um apontamento correspondente — o painel nunca mostra "nenhum erro" ao lado de uma nota menor.
-6. A resposta inclui `auditoria` (versão do prompt/matriz, evidências aceitas/descartadas) e `faixa_nota` com nível de confiança. Em etapas parciais, competências não avaliáveis aparecem como `n/a` e a nota máxima é ajustada.
+- **Banco:** SQLite nativo do Node.js por padrão (zero configuração) ou MySQL opcional.
+- **IA multi-provedor:** Groq, OpenAI, Gemini ou IA local (Ollama/LM Studio), trocável por variável de ambiente ou pela interface.
+- **Correção confiável:** a IA classifica competências e cita trechos; o **código** valida as evidências, aplica regras de nota zero e calcula a nota C1–C5 (0–1000) de forma determinística.
+- **Autenticação real:** cadastro com verificação de e-mail por código de 6 dígitos, login por usuário ou e-mail, recuperação de senha, logout que encerra a sessão e **login com Google**. Sessão em cookie `HttpOnly` assinado, restaurada via `/api/auth/me`.
+- **Tabulação opcional:** métricas enviadas a uma planilha Google Sheets via Google Apps Script (webhook gratuito).
 
 > A nota exibida é uma **estimativa formativa**, não uma correção oficial do INEP.
 
+---
+
+## Índice
+
+1. [Funcionalidades do estúdio](#1-funcionalidades-do-estúdio)
+2. [Estrutura do projeto](#2-estrutura-do-projeto)
+3. [Pipeline de avaliação determinística](#3-pipeline-de-avaliação-determinística)
+4. [Segurança e autenticação](#4-segurança-e-autenticação)
+5. [Setup local rápido](#5-setup-local-rápido)
+6. [Provedores de IA](#6-provedores-de-ia)
+7. [Variáveis de ambiente](#7-variáveis-de-ambiente)
+8. [E-mail transacional (verificação e recuperação)](#8-e-mail-transacional-verificação-e-recuperação)
+9. [Login com Google](#9-login-com-google)
+10. [Deploy no Render](#10-deploy-no-render)
+11. [Webhook gratuito do Google Sheets](#11-webhook-gratuito-do-google-sheets)
+12. [API HTTP](#12-api-http)
+13. [Atalhos de teclado](#13-atalhos-de-teclado)
+14. [Testes](#14-testes)
 
 ---
 
-## 1. Setup Local Rápido (Zero Configuração de Banco — SQLite)
+## 1. Funcionalidades do estúdio
 
-Por padrão (`DB_ENGINE=sqlite`), o sistema cria automaticamente o banco em `data/enem_tutor.db` usando o **SQLite nativo do Node.js 24** — você não precisa iniciar nem configurar o MySQL para rodar!
-
-1. Confira o arquivo `.env` (já criado na raiz) e cole sua chave gratuita da Groq em `GROQ_API_KEY=` (obtida em [console.groq.com](https://console.groq.com)).
-2. Rode o projeto:
-   ```bash
-   npm install
-   npm run dev
-   ```
-3. Acesse `http://localhost:3000`.
-
-*(Opcional) Se quiser usar MySQL / MySQL Workbench no futuro, altere `DB_ENGINE=mysql` no `.env`, execute `database/schema.sql` e preencha `DB_HOST`, `DB_USER`, `DB_PASSWORD`.*
-
----
-
-## 2. Substituto Gratuito do Make (Google Apps Script + Sheets)
-
-1. Crie uma nova planilha no **Google Sheets**.
-2. Acesse **Extensões > Apps Script**.
-3. Cole o conteúdo de `integrations/google-apps-script/Code.gs`.
-4. Ajuste `WEBHOOK_SECRET` para o mesmo valor de `SHEETS_WEBHOOK_SECRET` no seu `.env`.
-5. Clique em **Implantar > Nova implantação > App da Web** (*Executar como: Eu*; *Quem tem acesso: Qualquer pessoa*).
-6. Copie a URL gerada para `SHEETS_WEBHOOK_URL` no `.env`.
+### Editor e interface (estilo VS Code)
+- Editor próprio em `textarea` + backdrop sincronizado, gutter com números de linha, minimapa em canvas e contagem de palavras/linhas estimadas (~10 palavras por linha manuscrita).
+- **Linter determinístico em tempo real** (`public/js/lint.js`): estrutura, parágrafos, conectivos, repetições, informalidade, primeira pessoa, períodos longos, repertório de bolso, texto insuficiente/longo e sinais de conteúdo suspeito/injeção.
+- Abas de redações, explorador de arquivos, painel inferior com abas **Problemas / Métricas / Saída**, barra de status, menus e **paleta de comandos**.
+- **Layout ajustável:** botões no canto superior direito para mostrar/ocultar o **explorador** e o **tutor**; painéis redimensionáveis arrastando as alças laterais (duplo clique restaura a largura padrão; setas do teclado com a alça focada; `Shift` move de 48 em 48 px). Larguras persistidas no `localStorage`. Em telas ≤ 980 px os painéis funcionam como gavetas sobrepostas.
+- **Temas ENEM** oficiais (2023, 2024, 2025), tema inédito e tema personalizado; **etapas** completa, introdução, desenvolvimento ou conclusão.
+- **Nível do aluno** (iniciante, intermediário, avançado) adapta a linguagem do tutor.
+- **Nível de ajuda** no chat (1–4): 1) só perguntas; 2) perguntas + pistas; 3) explicação; 4) exemplo de outro texto — nunca reescrita da redação do aluno.
+- **Começar do zero:** aula socrática sobre estrutura, regras e primeiro passo da etapa escolhida.
+- **Verificar com o tutor:** calcula C1–C5, mostra onde perdeu pontos, prioridades, seção de coesão (C4), proposta de intervenção (C5), evolução em relação à última versão, deltas por competência, “o que mudou desde a última versão”, métricas de confiança e “dicas em tempo real” opcionais com IA.
+- **Estatísticas:** médias por competência, maior dificuldade, erros recorrentes e painel completo.
+- **Configurações:** provedor/modelo de IA, IA em tempo real, autosave, minimapa, tamanho da fonte, textos motivadores (usados apenas para detectar cópia, nunca enviados ao Sheets), webhook e redefinição de dados locais.
+- **Perfil:** edição de nome/nível, exportação de dados (`.json`), exportação da redação (`.txt`) e logout.
+- **Aba de login, cadastro e verificação:** login por **usuário ou e-mail**; botão **Entrar com Google** para login social; recuperação de senha por código; o frontend valida a sessão real no servidor (`/api/auth/me`) ao carregar e o **Sair** chama `/api/auth/logout` para limpar o cookie de sessão.
+- Tema “Tema livre ENEM” é apenas rascunho: **não** é tema verificável oficial.
 
 ---
 
-## 3. Como Trocar de API de IA a Qualquer Momento
+## 2. Estrutura do projeto
 
-Basta alterar `AI_PROVIDER` no `.env` (ou escolher na interface):
-- **Groq (padrão gratuito):** `AI_PROVIDER=groq`, `AI_MODEL=qwen/qwen3.8-27b`, `GROQ_API_KEY=...`
-- **Google Gemini:** `AI_PROVIDER=gemini`, `GEMINI_MODEL=gemini-2.5-flash`, `GEMINI_API_KEY=...`
-- **OpenAI:** `AI_PROVIDER=openai`, `AI_MODEL=gpt-4o-mini`, `OPENAI_API_KEY=...`
-- **IA Local (Ollama):** `AI_PROVIDER=local`, `LOCAL_AI_BASE_URL=http://localhost:11434/v1`, `LOCAL_AI_MODEL=qwen2.5:7b`
+```
+knowledge-base/            Matriz INEP, conectivos C4, repertórios, redações nota 1000 e guia socrático
+database/schema.sql        Schema MySQL opcional (SQLite é criado automaticamente)
+docs/                      Revisão técnica
+integrations/              Código.gs do webhook Google Apps Script
+public/
+  index.html               Shell da aplicação (login, estúdio, painéis)
+  styles.css               Tema e layout (variáveis de largura, alças, responsivo)
+  js/
+    api.js                 Cliente HTTP da API
+    app.js                 Controlador da UI (login, editor, chat, métricas, layout, atalhos)
+    dom.js                 Utilitários de DOM/ícones
+    editor.js              Editor (textarea + backdrop + minimapa)
+    icons.js               Ícones SVG
+    lint.js                Linter local determinístico
+    store.js               Estado local (redações, configurações, larguras) em localStorage
+src/
+  server.js                Bootstrap HTTP em 0.0.0.0:$PORT + logs de banco/provedor
+  app.js                   Express, helmet/CSP, CORS, rate limits, montagem de rotas
+  config/env.js            Leitura e validação das variáveis de ambiente
+  auth/auth.js             scrypt, tokens HMAC, cookies, middlewares de sessão
+  auth/login-guard.js      Bloqueio por tentativas e cooldown de reenvio
+  auth/oauth.js            OAuth Google (state assinado e e-mail verificado; suporte opcional a GitHub/Apple no backend)
+  services/email.service.js Provedores de e-mail (Resend, Brevo, SMTP) e templates
+  routes/                  health, auth, oauth, knowledge, tutor, metrics
+  ai/
+    prompt-builder.js      Prompt versionado + guias de nível/modo/ajuda
+    provider-factory.js    Seleção de provedor/modelo + status
+    providers/             Clientes OpenAI-compatible e Gemini
+    response-parser.js     Extração robusta de JSON da resposta
+    evidence-validator.js  Validação de citações literais
+    scoring.js             Níveis 0–5 → pontos INEP 0–200 e travas de coerência
+    zero-rules.js          Regras eliminatórias de nota zero
+    text-utils.js          Coesão C4, cobertura de tema, cópia, palavras/linhas
+    evaluation-pipeline.js Pós-processamento central e auditoria
+    knowledge-loader.js    Carregamento da base de conhecimento
+  db/                      Repositórios SQLite nativo e MySQL + factory
+  integrations/            Cliente do webhook Sheets
+tests/                     Testes unitários e de integração (node:test)
+scripts/setup-tidb.js       Cria o banco e importa database/schema.sql no TiDB Cloud (npm run db:setup)
+render.yaml                Blueprint de deploy no Render
+.env.example               Modelo de variáveis de ambiente
+```
 
 ---
 
-## 4. Deploy no Render
+## 3. Pipeline de avaliação determinística
 
-1. Suba o repositório no GitHub.
-2. No [dashboard.render.com](https://dashboard.render.com/), crie um **Blueprint** ou **Web Service** usando `render.yaml` (`npm ci --omit=dev` e `npm start`).
-3. O servidor escuta explicitamente em `0.0.0.0` na porta definida por `PORT` (o Render injeta `PORT=10000`), e o health check usa `GET /api/health`.
-   - Se o deploy ficar em **Timed out** mesmo com o app nos logs, confira se o serviço está usando o `PORT` do ambiente e o caminho de health check `/api/health`.
-4. **Importante sobre o MySQL no Render:** o Render não consegue acessar o MySQL rodando no seu PC (`localhost`). Para produção online, conecte `DATABASE_URL` a um MySQL gratuito na nuvem (como Aiven ou TiDB Cloud) e conecte seu **MySQL Workbench** nesse mesmo host remoto.
+O objetivo é impedir que a IA invente evidências, notas incoerentes ou notas zero sem respaldo. Versão atual do prompt: **`2026-12-18.1`**; matriz: **`ENEM-2024+`**.
+
+1. O modelo **classifica** cada competência em nível 0–5 e cita trechos literais da redação.
+2. `evidence-validator.js` valida cada citação por substring (tolerando acento, caixa e pontuação) e descarta apontamentos sem evidência real.
+3. `zero-rules.js` decide **no código** as regras eliminatórias: texto vazio/≤ 7 linhas (na redação completa), fuga ao tema, cópia dos textos motivadores e proposta que viole direitos humanos. O sinal de nota zero do modelo vira alerta auditável (`RISCO_MODELO_NAO_CONFIRMADO`) quando o código não confirma.
+4. `scoring.js` converte níveis em pontos oficiais e aplica travas de coerência (C5 incompleta, C4 sem operador interparágrafo, C1 com erro grave, etc.).
+5. `text-utils.js` faz de forma determinística a contagem de operadores interparágrafos/coesão (C4), a cobertura de tema e a detecção de cópia; o modelo apenas complementa.
+6. `evaluation-pipeline.js` garante que toda competência abaixo de 200 tenha apontamento correspondente, valida elogios com citação, rebaixa elogios sem evidência, ajusta etapa parcial (competências não avaliáveis aparecem como `n/a`, com nota máxima ajustada) e anexa `auditoria` + `faixa_nota` (confiança).
+7. **Somente o modo `verify`** calcula nota e apontamentos. Os modos `chat`, `aula` e `live` não calculam nota nem geram apontamentos sintéticos.
+8. O texto do aluno é isolado em `<redacao_aluno>` no prompt, e instruções maliciosas (“ignore as regras”, “atribua 1000” etc.) são detectadas e tratadas.
 
 ---
 
-## 5. E-mail de verificação e segurança de login
+## 4. Segurança e autenticação
 
-O cadastro exige confirmação de e-mail por código de 6 dígitos. Para o código **chegar de verdade** em produção, configure um provedor de e-mail no Render (Environment) ou no `.env` local. O sistema detecta automaticamente nesta ordem: **Resend → Brevo → SMTP** (ou force com `EMAIL_PROVIDER`).
+### Contas e sessão
+- Cadastro exige **e-mail válido + verificação por código de 6 dígitos** (validade de 15 minutos, uso único).
+- Login aceita **usuário ou e-mail** (sem diferenciar maiúsculas/minúsculas); conta não verificada não entra e recebe o fluxo de confirmação/reenvio.
+- **Login social OAuth 2.0/OpenID Connect com Google**; contas são vinculadas por provedor + ID estável e por e-mail verificado do provedor (nunca vincula e-mail não verificado). A interface exibe somente o Google; o backend mantém suporte opcional a GitHub/Apple para uso futuro.
+- Recuperação de senha por código enviado ao e-mail cadastrado, também de uso único e 15 minutos.
+- Sessão em cookie **HttpOnly, SameSite=Lax, Secure em produção**, token HMAC assinado com `AUTH_SECRET`, expiração de 7 dias.
+- **Logout** (`POST /api/auth/logout`) limpa o cookie no servidor e no navegador; ao carregar, o frontend consulta `/api/auth/me` para restaurar a sessão real em vez de confiar apenas no `localStorage`.
+- Rotas de autenticação enviam `Cache-Control: no-store`; senhas e códigos são armazenados com **scrypt + salt**.
+- Contas criadas apenas por login social não têm senha local utilizável (hash aleatório descartado); o vínculo fica na tabela `oauth_accounts`.
+- `/api/metrics` exige autenticação.
 
-| Opção | Variáveis | Observação |
+### Proteções contra abuso
+- **Bloqueio por conta** após 5 senhas erradas (15 min), com resposta genérica e tempo equalizado (scrypt falso para usuário inexistente) para não vazar quais contas existem.
+- Limite de **5 tentativas** para códigos de verificação/recuperação.
+- **Cooldown de 60 s** para reenvio de código.
+- Rate limiting por IP em cadastro, login, verificação, recuperação e API de IA; `helmet` com CSP restritiva; `trust proxy` para IP real atrás do Render.
+- Em produção, falha de envio de e-mail no cadastro **desfaz a conta** (não cria conta órfã) e retorna erro claro (`EMAIL_SEND_FAILED`).
+
+### Dados locais
+- Redações, rascunhos, preferências e larguras de painel ficam no `localStorage` do navegador; o perfil autenticado é validado pelo servidor nas rotas protegidas.
+- O `.env` real está no `.gitignore`. Use `.env.example` como modelo.
+
+---
+
+## 5. Setup local rápido
+
+**Requisitos:** Node.js **≥ 22.5** (recomendado Node 24; testado em 22.16 e 24.11). O SQLite nativo usa `node:sqlite` e emite apenas um `ExperimentalWarning`.
+
+```bash
+cp .env.example .env    # preencha GROQ_API_KEY (ou outro provedor)
+npm install
+npm run dev             # ou: npm start
+```
+
+Acesse `http://localhost:3000`.
+
+- Em **desenvolvimento**, se nenhum provedor de e-mail estiver configurado, o código de verificação/recuperação aparece na tela (`devCode`), permitindo testar o fluxo completo sem enviar e-mail.
+- O banco SQLite é criado automaticamente em `data/enem_tutor.db` (ou no caminho de `SQLITE_PATH`).
+- Para usar **MySQL/TiDB Cloud** (opcional): defina `DB_ENGINE=mysql`, preencha `DB_HOST/DB_PORT/DB_USER/DB_PASSWORD/DB_NAME/DB_SSL` (ou `DATABASE_URL`) e rode `npm run db:setup` com os dados no `.env.tidb` para importar `database/schema.sql`.
+- Para ativar o **login com Google**, preencha `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET` no `.env` (seção 9) e cadastre o callback `http://localhost:3000/api/auth/oauth/google/callback` no Google Cloud. Sem credenciais, o botão aparece mas avisa que o provedor não está configurado.
+
+---
+
+## 6. Provedores de IA
+
+Defina `AI_PROVIDER` no `.env`/Render ou escolha na interface (Configurações → Motor de IA). As chaves ficam somente no servidor.
+
+| Provedor | `AI_PROVIDER` | Chave | Modelo padrão (sobrescreva com `AI_MODEL`) |
+| --- | --- | --- | --- |
+| Groq (gratuito, 8k TPM) | `groq` | `GROQ_API_KEY` | `openai/gpt-oss-20b` |
+| OpenAI | `openai` | `OPENAI_API_KEY` | `gpt-4o-mini` |
+| Google Gemini | `gemini` | `GEMINI_API_KEY` | `gemini-3.5-flash-lite` |
+| IA local (Ollama/LM Studio) | `local` | opcional (`LOCAL_AI_API_KEY`) | `qwen2.5:7b` |
+
+- `AI_TEMPERATURE` padrão `0.1` e `AI_SEED` opcional para maior reprodutibilidade.
+- O prompt é mantido compacto para caber no limite de 8.000 TPM do tier gratuito da Groq.
+- `GET /api/tutor/providers` e `GET /api/health` mostram os provedores configurados sem expor chaves.
+
+---
+
+## 7. Variáveis de ambiente
+
+| Variável | Descrição | Padrão |
 | --- | --- | --- |
-| Resend | `RESEND_API_KEY`, `EMAIL_FROM` | Verifique um domínio no Resend; para testes, `onboarding@resend.dev` só envia para o e-mail da conta. |
-| Brevo | `BREVO_API_KEY`, `EMAIL_FROM` | Verifique o remetente em Senders & IP. |
-| SMTP | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS` | Ex.: Gmail `smtp.gmail.com:587` com **senha de app** (não use a senha normal). |
+| `PORT` | Porta HTTP (o Render injeta `10000`) | `3000` |
+| `HOST` | Interface de escuta | `0.0.0.0` |
+| `NODE_ENV` | `development` ou `production` | `development` |
+| `CORS_ORIGIN` | Origem permitida no CORS | `*` |
+| `AUTH_SECRET` | Segredo HMAC da sessão (gere um valor longo e aleatório; Render gera no Blueprint) | aleatório em memória |
+| `AI_PROVIDER` | `groq`, `openai`, `gemini` ou `local` | `groq` |
+| `AI_MODEL` | Sobrescreve o modelo padrão do provedor | — |
+| `AI_TEMPERATURE` / `AI_MAX_TOKENS` / `AI_SEED` | Ajuste de geração | `0.1` / `1200` / — |
+| `GROQ_API_KEY` / `GROQ_BASE_URL` | Credencial e endpoint Groq | — / `https://api.groq.com/openai/v1` |
+| `OPENAI_API_KEY` / `OPENAI_BASE_URL` | Credencial e endpoint OpenAI | — / `https://api.openai.com/v1` |
+| `GEMINI_API_KEY` / `GEMINI_MODEL` | Credencial e modelo Gemini | — / `gemini-3.5-flash-lite` |
+| `LOCAL_AI_BASE_URL` / `LOCAL_AI_MODEL` / `LOCAL_AI_API_KEY` | Endpoint e modelo locais | `http://localhost:11434/v1` / `qwen2.5:7b` / `ollama` |
+| `DB_ENGINE` | `sqlite` ou `mysql` | `sqlite` |
+| `SQLITE_PATH` | Caminho do arquivo SQLite | `./data/enem_tutor.db` |
+| `DATABASE_URL` | URL MySQL completa (opcional) | — |
+| `DB_HOST` / `DB_PORT` / `DB_USER` / `DB_PASSWORD` / `DB_NAME` / `DB_SSL` | Conexão MySQL | `127.0.0.1` / `3306` / `root` / — / `enem_tutor_ic` / `false` |
+| `SHEETS_WEBHOOK_URL` / `SHEETS_WEBHOOK_SECRET` | Webhook opcional do Apps Script | — |
+| `EMAIL_PROVIDER` | `auto`, `resend`, `brevo` ou `smtp` | `auto` |
+| `EMAIL_FROM` | Remetente (ex.: `Tutor ENEM <no-reply@dominio.com>`) | — |
+| `EMAIL_APP_NAME` | Nome exibido nos e-mails | `Tutor Socrático ENEM` |
+| `RESEND_API_KEY` | Chave da API Resend | — |
+| `BREVO_API_KEY` | Chave da API Brevo | — |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` | Servidor SMTP (para local ou Render pago) | — / `587` / `false` (porta 465 → `true`) |
+| `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` | Credenciais SMTP e remetente alternativo | — |
+| `APP_URL` | URL pública do app para montar o `redirect_uri` OAuth (no Render, usa `RENDER_EXTERNAL_URL` se ausente) | — |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Credenciais OAuth do Google | — |
 
-- Em **produção**, sem provedor configurado o cadastro retorna erro claro (`EMAIL_NOT_CONFIGURED`) em vez de criar uma conta que nunca poderá ser verificada. O endpoint `GET /api/health` mostra `email.configured` e `email.provider`.
-- Em **desenvolvimento**, o código aparece na tela (`devCode`) quando não há provedor configurado.
+> O backend ainda reconhece `GITHUB_*` e `APPLE_*` como suporte opcional, mas a interface de login exibe somente o botão **Entrar com Google**.
 
-Proteções de login implementadas:
+---
 
-- Hash de senha/códigos com **scrypt** + salt e comparação em tempo constante.
-- Bloqueio temporário por conta após **5 tentativas de senha erradas** (15 min), com resposta genérica e tempo de resposta equalizado para usuários inexistentes.
-- Limite de **5 tentativas** para códigos de verificação/recuperação; reenvio com cooldown de 60 s.
-- Rate limiting por IP em login, cadastro, verificação e recuperação de senha.
-- Sessão em cookie **HttpOnly**, `SameSite=Lax`, `Secure` em produção, com expiração de 7 dias e `Cache-Control: no-store` nas rotas de autenticação.
-- Códigos de verificação e recuperação são de uso único (limpos após o sucesso) e expiram em 15 minutos.
+## 8. E-mail transacional (verificação e recuperação)
+
+O cadastro e a recuperação de senha enviam códigos por e-mail. O sistema escolhe o provedor na ordem **Resend → Brevo → SMTP** (ou conforme `EMAIL_PROVIDER`). Sem provedor configurado:
+
+- Em **produção**, cadastro/reenvio/recuperação retornam `503` com `code: "EMAIL_NOT_CONFIGURED"` (e o cadastro não cria conta).
+- Em **desenvolvimento**, o código aparece na tela como `devCode`.
+
+| Provedor | Variáveis | Quando usar |
+| --- | --- | --- |
+| **Brevo (API)** | `EMAIL_PROVIDER=brevo`, `BREVO_API_KEY`, `EMAIL_FROM` | **Recomendado no Render gratuito.** Crie a conta grátis, verifique um remetente em *Senders* e gere a API key em *SMTP & API → API Keys*. |
+| **Resend (API)** | `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, `EMAIL_FROM` | Necessário ter domínio verificado no Resend para enviar a qualquer destinatário (`onboarding@resend.dev` só envia para o e-mail da própria conta). |
+| **SMTP** | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM` | Funciona **localmente** ou em plano pago do Render. Ex.: Gmail `smtp.gmail.com:587` com **senha de app** (exige 2FA ativa). |
+
+> **Importante — Render Free bloqueia SMTP:** o plano gratuito do Render bloqueia as portas de saída **25, 465 e 587**. Gmail/SMTP não funciona no Render Free mesmo com credenciais corretas; use **Brevo** (ou Resend com domínio) pela API HTTPS. A documentação do Render recomenda explicitamente a API REST para serviços gratuitos.
+
+- `GET /api/health` informa `email.configured`, `email.provider` e `email.label` (sem expor chaves).
+- O remetente do Brevo precisa estar com o e-mail verificado; caso contrário a API recusa o envio e o cadastro retorna `502 EMAIL_SEND_FAILED`.
+
+---
+
+## 9. Login com Google
+
+O login com Google usa OAuth 2.0/OpenID Connect implementado no próprio servidor (sem SDK externo): `state` assinado por HMAC (`AUTH_SECRET`), troca do código por token e leitura do perfil com e-mail verificado (`email_verified: true`). A interface de login exibe somente o botão **Entrar com Google**; o backend ainda mantém suporte opcional a GitHub/Apple para uso futuro.
+
+| Provedor | Variáveis necessárias | Callback a cadastrar no Google Cloud |
+| --- | --- | --- |
+| **Google** | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `APP_URL` | `{APP_URL}/api/auth/oauth/google/callback` |
+
+`GET /api/auth/providers` e `GET /api/health` mostram `oauth.providers.google.configured` **sem expor segredos**.
+
+### Como criar as credenciais do Google (grátis, sem cartão)
+
+1. Acesse o [Google Cloud Console](https://console.cloud.google.com/) e crie um projeto (ex.: `tutor-enem`).
+2. Em **Google Auth Platform** (ou **APIs & Services → OAuth consent screen**), configure:
+   - nome do app, e-mail de suporte e contato do desenvolvedor;
+   - público **External**;
+   - em **Testing/Test users**, adicione seu próprio Gmail enquanto estiver em testes.
+3. Em **Clients → Create client**, escolha **Web application** e cadastre:
+   - **Authorized JavaScript origins:** `https://seu-servico.onrender.com` (e `http://localhost:3000` para testes locais);
+   - **Authorized redirect URIs:** `https://seu-servico.onrender.com/api/auth/oauth/google/callback` (e `http://localhost:3000/api/auth/oauth/google/callback` para testes locais).
+4. Copie o **Client ID** e o **Client Secret** e configure no Render (**Environment**) ou no `.env` local:
+   ```env
+   GOOGLE_CLIENT_ID=...
+   GOOGLE_CLIENT_SECRET=...
+   APP_URL=https://seu-servico.onrender.com
+   ```
+5. Faça o deploy e confira em `/api/health` se `oauth.providers.google.configured` é `true`. Depois abra o site, aceite os termos e clique em **Entrar com Google**.
+
+### Regras de vínculo e segurança
+- **Vínculo de contas:** primeiro procura `(provider, provider_user_id)` em `oauth_accounts`; se não existir, procura usuário com o mesmo **e-mail verificado** do provedor e vincula (marcando o e-mail como verificado). E-mail não verificado é recusado com `?auth_error=email_unverified`.
+- **Contas criadas apenas pelo Google:** recebem um hash de senha aleatório inutilizável, então não entram por senha até usar **Esqueci minha senha** (o e-mail está presente).
+- Em caso de falha/cancelamento, o redirecionamento volta para `/?auth_error=...` e a tela de login exibe uma mensagem clara (ex.: `provider_not_configured`, `access_denied`, `invalid_state`).
+- Em MySQL/TiDB, rode `npm run db:setup` (ou importe `database/schema.sql`) para criar `oauth_accounts`; no SQLite a tabela é criada automaticamente.
+- O `redirect_uri` precisa bater exatamente com o cadastrado no Google Cloud (esquema, domínio e caminho, sem barra no final).
+
+---
+
+## 10. Deploy no Render
+
+O projeto inclui `render.yaml` (Blueprint) configurado para:
+
+- Runtime `node`, plano `free`, `buildCommand: npm ci --omit=dev`, `startCommand: npm start`, `healthCheckPath: /api/health`.
+- Servidor escutando explicitamente em `0.0.0.0` na porta `PORT` (o Render injeta `10000`), com log de inicialização, tratamento de `error` e health check que nunca pendura (responde mesmo se o banco falhar).
+- `AUTH_SECRET` gerado automaticamente; banco MySQL no **TiDB Cloud Starter** configurado por `DB_ENGINE=mysql`, `DB_PORT=4000`, `DB_NAME=enem_tutor_ic` e `DB_SSL=true`; `DB_HOST`, `DB_USER` e `DB_PASSWORD` ficam como segredos (`sync: false`).
+
+Passos:
+1. Suba o repositório no GitHub.
+2. No [dashboard.render.com](https://dashboard.render.com/), crie o serviço via Blueprint (`render.yaml`) ou Web Service.
+3. Em **Environment**, configure os segredos (`sync: false`): `DB_HOST`, `DB_USER` e `DB_PASSWORD` do TiDB Cloud; `GROQ_API_KEY` (ou outro provedor de IA); credenciais de e-mail (recomendado `EMAIL_PROVIDER=brevo`, `BREVO_API_KEY`, `EMAIL_FROM`); `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` e `APP_URL` para o login com Google; opcionalmente `SHEETS_WEBHOOK_URL`/`SHEETS_WEBHOOK_SECRET`.
+4. Faça o deploy e confira `GET /api/health`: `database.engine: "mysql"`, `database.connected: true`, `database.ephemeral: false`, provedor de IA ativo, `email.configured: true` e `oauth.providers.google.configured: true`.
+5. Teste o cadastro com um e-mail real (confira também o spam), o login com Google, logout e login novamente.
+
+**Muito importante — persistência de contas no Render Free:**
+- O disco do Render Free é **efêmero**: o SQLite em `/tmp/enem_tutor.db` **é apagado** em redeploys, reinícios e spin-down por inatividade. Por isso uma conta criada pode “desaparecer” e o login passa a responder **“Usuário ou senha inválidos”**, como se o usuário nunca tivesse existido. O `/api/health` marca `database.ephemeral: true` e o servidor registra um aviso no log quando isso acontece.
+- Para contas persistirem em produção **sem cartão de crédito**, use o **TiDB Cloud Starter** (MySQL compatível, plano gratuito mantendo o *spending limit* em 0):
+  1. No console do TiDB Cloud, crie uma instância **Starter → MySQL Compatible**, região mais próxima e *spending limit* = 0.
+  2. Copie host, porta (`4000`), usuário e crie/defina a senha. Baixe o certificado se solicitado.
+  3. Na sua máquina, crie `.env.tidb` (ignorado pelo Git) com `DB_HOST`, `DB_PORT=4000`, `DB_USER`, `DB_PASSWORD`, `DB_NAME=enem_tutor_ic` e `DB_SSL=true`.
+  4. Rode `npm run db:setup` para criar o banco e importar `database/schema.sql`.
+  5. No Render, configure `DB_ENGINE=mysql`, `DB_HOST`, `DB_PORT=4000`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` e `DB_SSL=true`; remova/ignore `SQLITE_PATH`.
+  6. Faça o deploy e confira `GET /api/health`: `database.engine` deve ser `mysql`, `database.connected: true` e `database.ephemeral: false`.
+- Outros MySQL gerenciados (Aiven, Clever Cloud) também funcionam com `DB_ENGINE=mysql`; o MySQL local da sua máquina não é acessível pelo Render.
+- Alternativa paga: anexar um **disco persistente** no Render (`plan: starter` ou superior) e apontar `SQLITE_PATH` para o ponto de montagem do disco (ex.: `/var/data/enem_tutor.db`).
+- Enquanto estiver em SQLite efêmero, reinícios podem invalidar/remover contas e sessões — isso não é falha do formulário de login.
+
+**Limitações do plano gratuito do Render:**
+- SMTP é bloqueado (use API de e-mail Resend/Brevo).
+- O serviço hiberna após 15 minutos sem tráfego; a primeira requisição pode demorar cerca de 1 minuto, mas os dados permanecem no TiDB.
+- Se o deploy ficar em **Timed out**, verifique se o serviço está usando `PORT` do ambiente e se o Health Check Path é `/api/health`.
+- Para o login com Google, `APP_URL` deve ser a URL pública HTTPS do serviço (no Render, `RENDER_EXTERNAL_URL` é detectado automaticamente se `APP_URL` não for definido) e o callback `https://seu-servico.onrender.com/api/auth/oauth/google/callback` precisa estar cadastrado no Google Cloud.
+
+---
+
+## 11. Webhook gratuito do Google Sheets
+
+1. Crie uma planilha no Google Sheets → **Extensões > Apps Script**.
+2. Cole o conteúdo de `integrations/google-apps-script/Code.gs`.
+3. Ajuste `WEBHOOK_SECRET` para o mesmo valor de `SHEETS_WEBHOOK_SECRET`.
+4. **Implantar > Nova implantação > App da Web** (*Executar como: Eu*; *Quem tem acesso: Qualquer pessoa*).
+5. Copie a URL para `SHEETS_WEBHOOK_URL`.
+6. Ative “Registrar métricas no Google Sheets” nas configurações do estúdio (o botão “Testar webhook” valida a conexão).
+
+Sem `SHEETS_WEBHOOK_URL`, o webhook é ignorado (`skipped`) e a avaliação continua normal. O texto integral da redação não é enviado ao Sheets.
+
+---
+
+## 12. API HTTP
+
+| Método | Rota | Descrição |
+| --- | --- | --- |
+| `GET` | `/api/health` | Saúde do serviço, banco, provedores de IA, webhook e status do e-mail |
+| `POST` | `/api/auth/register` | Cria conta e envia código de verificação |
+| `POST` | `/api/auth/verify-email` | Confirma código, verifica e-mail e cria sessão |
+| `POST` | `/api/auth/resend-verification` | Reenvia código (cooldown de 60 s) |
+| `POST` | `/api/auth/login` | Login por usuário ou e-mail |
+| `POST` | `/api/auth/forgot-password` | Solicita código de recuperação |
+| `POST` | `/api/auth/reset-password` | Redefine a senha com o código |
+| `POST` | `/api/auth/logout` | Encerra a sessão e limpa o cookie `tutor_session` |
+| `GET` | `/api/auth/me` | Usuário autenticado (requer sessão) |
+| `GET` | `/api/auth/providers` | Provedores OAuth configurados (sem segredos; a interface usa o Google) |
+| `GET` | `/api/auth/oauth/:provider` | Inicia o login social (`google`; suporte opcional a `github`/`apple` no backend) redirecionando ao provedor |
+| `GET`/`POST` | `/api/auth/oauth/:provider/callback` | Callback OAuth: valida `state`, troca código, vincula/cria conta e define a sessão |
+| `GET` | `/api/knowledge/temas` | Temas (banco ou fallback da base local) |
+| `GET` | `/api/knowledge/matriz` | Matriz de competências INEP |
+| `GET` | `/api/knowledge/conectivos` | Conectivos de coesão |
+| `GET` | `/api/knowledge/repertorios` | Repertórios temáticos |
+| `GET` | `/api/knowledge/exemplos` | Redações nota 1000 comentadas |
+| `GET` | `/api/tutor/providers` | Provedores de IA configurados |
+| `POST` | `/api/tutor/analyze` | Análise socrática. Corpo: `mode` (`verify`, `chat`, `aula`, `live`), `essayText`, `theme`, `etapa`, `level`, `nivelAjuda`, `question`, `provider`, `model`, `motivators` etc. |
+| `GET` | `/api/metrics/dashboard` | Resumo, médias, erros recorrentes e recentes (**requer sessão**) |
+| `POST` | `/api/metrics/test-webhook` | Dispara evento de teste ao Sheets (**requer sessão**) |
+
+Rate limits: `/api` global (120/min), `/api/tutor` (20/min), `/api/auth` (30/15 min) + limites específicos por rota de autenticação.
+
+---
+
+## 13. Atalhos de teclado
+
+| Atalho | Ação |
+| --- | --- |
+| `Ctrl+Enter` | Verificar redação com o tutor |
+| `Ctrl+Shift+P` | Abrir paleta de comandos |
+| `Ctrl+B` | Alternar explorador |
+| `Ctrl+Shift+I` | Alternar painel do tutor/chat |
+| `Ctrl+J` | Recolher/expandir painel inferior (Problemas/Métricas/Saída) |
+| `Ctrl+N` | Nova redação |
+| `Ctrl+,` | Abrir configurações |
+| `Ctrl+S` | Salvar estado localmente (autosave já ativo) |
+| `Esc` | Fechar menus/modais |
+| Setas nas alças de redimensionar | Ajustar largura; `Shift` = passo maior; duplo clique restaura |
+
+---
+
+## 14. Testes
+
+```bash
+npm test
+```
+
+Suíte atual: **67 testes** em `tests/` usando `node:test`, cobrindo:
+
+- parser de resposta da IA (JSON duplo, blocos markdown, notas e alertas);
+- validação de evidências/citações e consistência nota ↔ apontamentos;
+- scoring determinístico, regras de nota zero, coesão C4, fuga ao tema, etapas parciais e C5;
+- modos não-verify sem nota, níveis de ajuda, isolamento do texto do aluno e injeção de prompt;
+- autenticação: cadastro → verificação → login (usuário/e-mail) → recuperação → logout (cookie limpo) → novo login → métricas protegidas;
+- login com Google: status dos provedores, `state` assinado e vínculo por e-mail verificado (além do suporte opcional a GitHub/Apple no backend, incluindo validação do `id_token` RS256 da Apple e rejeição de e-mail não verificado);
+- seguro de tentativas (lockout, cooldown), envio de e-mail com Resend/Brevo (fetch simulado) e rollback em falha;
+- provedores de IA, base de conhecimento, SQLite (schema, avaliação, dashboard), API e webhook.
+
+Documentação complementar: `docs/REVISAO_TECNICA.md` e `plano_melhorias_tutor_socratico_enem.md`.
