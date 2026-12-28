@@ -218,6 +218,28 @@ export function analyzeStructure(text = '', stage = 'completa') {
   };
 }
 
+/**
+ * Detecta o caso em que o aluno escolheu "redação completa" mas só escreveu
+ * uma introdução desenvolvida. Nesse caso o tutor avalia só a introdução e
+ * não trata a extensão como redação incompleta que zera.
+ */
+export function isIntroductionOnly(text, stage = 'completa') {
+  if (stage !== 'completa') return false;
+  const source = String(text || '');
+  if (!source.trim()) return false;
+  const structure = analyzeStructure(source, 'completa');
+  if (structure.counts.paragraphs !== 1) return false;
+  return (
+    structure.hasThesis ||
+    structure.hasRepertoire ||
+    structure.counts.words >= 25
+  );
+}
+
+export function effectiveStageFor(text, stage = 'completa') {
+  return isIntroductionOnly(text, stage) ? 'introducao' : stage;
+}
+
 export function roleLabel(role) {
   return ROLE_LABELS[role] || role;
 }

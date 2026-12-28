@@ -269,14 +269,17 @@ export class EssayEditor {
     if (this.minimapEnabled) this.drawMinimap();
   }
 
-  focusLine(line) {
+  focusLine(line, { select = false } = {}) {
     const total = this.value.split('\n').length;
     const target = Math.min(Math.max(1, Number(line) || 1), total);
     const lines = this.value.split('\n');
     let offset = 0;
     for (let i = 0; i < target - 1; i += 1) offset += lines[i].length + 1;
     this.textarea.focus();
-    this.textarea.setSelectionRange(offset, offset + (lines[target - 1]?.length || 0));
+    this.textarea.setSelectionRange(
+      offset,
+      select ? offset + (lines[target - 1]?.length || 0) : offset
+    );
 
     const el = this.lineEls[target - 1];
     if (el) {
@@ -326,11 +329,10 @@ export class EssayEditor {
       const severity = highest.get(lineNumber);
       const classes = ['code-line'];
       if (lineNumber === this.activeLine) classes.push('active');
-      if (severity) classes.push(`problem-${severity}`);
-      html += `<div class="${classes.join(' ')}" data-line="${lineNumber}">${this.renderLine(
-        lines[i],
-        marksByLine.get(lineNumber) || []
-      )}</div>`;
+      if (severity) classes.push('has-problem');
+      html += `<div class="${classes.join(' ')}" data-line="${lineNumber}"${
+        severity ? ` data-problem="${severity}"` : ''
+      }>${this.renderLine(lines[i], marksByLine.get(lineNumber) || [])}</div>`;
     }
 
     this.backdrop.innerHTML = html;
@@ -357,20 +359,37 @@ export class EssayEditor {
 
     const ranges = marks
       .map((mark) => ({ ...mark }))
-      .filter((mark) => mark.start >= 0 && mark.end > mark.start)
-      .sort((a, b) => a.start - b.start);
+      .filter((mark) => mark.start >= 0 && mark.end > mark.start);
+    if (ranges.length === 0) return escapeHtml(lineText);
+
+    // Cada caractere recebe a severidade mais forte entre os diagnósticos que o
+    // cobrem. Trechos sobrepostos não escondem o aviso mais relevante nem
+    // viram sublinhado de linha inteira.
+    const levels = new Array(lineText.length).fill(null);
+    for (const range of ranges) {
+      const start = Math.max(0, Math.min(lineText.length, range.start));
+      const end = Math.max(start, Math.min(lineText.length, range.end));
+      for (let i = start; i < end; i += 1) {
+        if (!levels[i] || rank(range.severity) < rank(levels[i])) {
+          levels[i] = range.severity;
+        }
+      }
+    }
 
     let html = '';
-    let cursor = 0;
-    for (const range of ranges) {
-      if (range.start < cursor) continue;
-      html += escapeHtml(lineText.slice(cursor, range.start));
-      html += `<mark class="inline-${range.severity}">${escapeHtml(
-        lineText.slice(range.start, range.end)
-      )}</mark>`;
-      cursor = range.end;
+    let index = 0;
+    while (index < lineText.length) {
+      const severity = levels[index];
+      if (!severity) {
+        html += escapeHtml(lineText[index]);
+        index += 1;
+        continue;
+      }
+      let end = index + 1;
+      while (end < lineText.length && levels[end] === severity) end += 1;
+      html += `<mark class="inline-${severity}">${escapeHtml(lineText.slice(index, end))}</mark>`;
+      index = end;
     }
-    html += escapeHtml(lineText.slice(cursor));
     return html;
   }
 

@@ -45,7 +45,7 @@ O projeto começou, em 09/12/2026, como um **corretor/tutor socrático de redaç
 2. **De estúdio para IDE de redação:** o ambiente ganhou linguagem de editor de código, com **Monaco Editor** no desktop (e editor leve no celular), linter local em tempo real, diagnósticos C1–C5 ancorados no texto, outline ENEM, busca global, histórico de versões com diff, split view, modo foco, console de comandos e pacotes de repertório.
 3. **De correção sob demanda para tutor ao vivo:** foi criado um tutor híbrido — a camada local determinística responde instantaneamente com perguntas, pistas e microtarefas; uma camada de IA (via `POST /api/tutor/coach`) complementa após pausas na digitação e em erros graves. Em nenhum momento o tutor escreve a redação pelo aluno.
 
-Na infraestrutura, o projeto saiu de um SQLite efêmero no Render Free (que apagava contas) para **SQLite local + TiDB Cloud Starter em produção**, sem cartão de crédito, e a autenticação evoluiu de um formulário local para **login somente com Google na interface** (o backend mantém os fluxos tradicionais e o suporte opcional a GitHub/Apple). A suíte de testes automatizados passou de 5 arquivos de teste no MVP inicial para **75 casos em 12 arquivos**, todos passando na última verificação.
+Na infraestrutura, o projeto saiu de um SQLite efêmero no Render Free (que apagava contas) para **SQLite local + TiDB Cloud Starter em produção**, sem cartão de crédito. A autenticação passou por um formulário local, depois por uma fase restrita ao login com Google e, em 26/12/2026, foi ampliada: o aluno pode **criar conta com nome de usuário, e-mail e senha**, confirmando o e-mail com **código de 6 dígitos**, ou entrar com Google. O backend mantém os fluxos tradicionais e o suporte opcional a GitHub/Apple. A suíte de testes automatizados passou de 5 arquivos de teste no MVP inicial para **75 casos em 12 arquivos**, todos passando na última verificação.
 
 O resultado é um protótipo funcional e documentado, cuja principal contribuição pedagógica é demonstrar uma alternativa ao "corretor que entrega a resposta": uma IDE em que o aluno escreve e recebe diagnósticos e perguntas socráticas, enquanto o código — não o modelo de IA — garante consistência e evidência das avaliações.
 
@@ -111,6 +111,8 @@ O trabalho foi conduzido de forma iterativa e incremental:
 | 20/12/2026 (00:05) | `1270761` | **Login Google (OAuth) + TiDB Cloud Starter** | OAuth próprio, vínculo por e-mail verificado, script de setup TiDB, Render Free persistente, documentação ampliada |
 | 20/12/2026 (15:31) | `9747153` | **Virada para IDE de redação + tutor ao vivo híbrido** | Monaco + editor leve, linguagem `redacao`, coach local e IA, outline, versões/diff, split/zen, console, extensões, login Google-only, 75 testes |
 | 20/12/2026 | (documentação) | Consolidação do relatório e diário de bordo | `docs/RELATORIO_PIBIC_JR.md` e `docs/DIARIO_DE_BORDO.md` |
+| 26/12/2026 | (alteração local) | **Reabertura do cadastro próprio com verificação de e-mail** | Tela com abas Entrar/Criar conta, usuário + e-mail + senha forte, código de 6 dígitos, reenvio com cooldown, recuperação de senha e Google |
+| 27/12/2026 | (alteração local) | **Reorganização da interface: cada informação em um único lugar** | Sidebar única (redações/tema), cabeçalho central de uma linha, tutor à direita com composer fixo, painel inferior recolhível (Problemas/Nota), status bar enxuta, modais para as demais visões e sublinhado só no trecho real do diagnóstico |
 
 ---
 
@@ -193,9 +195,45 @@ O trabalho foi conduzido de forma iterativa e incremental:
   - IA (`POST /api/tutor/coach`): coach curto com prompt socrático próprio, após pausas na digitação e em erros graves; parser com sanitização e fallback para o coach local;
   - exibição no painel direito (tutor ao vivo), em nudge proativo e no ghost hint; ações rápidas (entender erro, pedir pista, revisar parágrafo do cursor, testar a tese).
   - **Regra de ferro:** o tutor nunca escreve a redação pelo aluno.
-- **Ferramentas de IDE:** histórico de versões com diff e restauração (guardando o texto anterior), split view (`Ctrl+\`), modo foco/zen (`Ctrl+K Z`), console com comandos, busca global em todas as redações, quick open, paleta, outline/estrutura, extensões (pacotes de repertório), breadcrumbs, painel inferior com contadores e status bar.
+- **Ferramentas de IDE:** histórico de versões com diff e restauração (guardando o texto anterior), split view (`Ctrl+\`), modo foco/zen (`Ctrl+K Z`), console com comandos, busca global em todas as redações, quick open, paleta, outline/estrutura, extensões (pacotes de repertório), painel inferior recolhível (Problemas/Nota) e barra de status enxuta. Na reorganização visual posterior, a activity bar foi removida: a sidebar passou a mostrar só redações e tema, e as demais visões viraram modais acessíveis por menus, paleta e atalhos.
 - **Tela de login Google-only:** a interface passou a exibir somente "Entrar com Google", com consentimento e privacidade; formulários tradicionais foram removidos da UI; o backend manteve os fluxos opcionais.
 - **Correções de suporte:** CSP para jsDelivr/Monaco/workers, CSS responsivo e reabilitação de blocos de chat (`.chat-context`, `.help-row`, `.chat-suggestions`), guarda de atalhos em campos de formulário, limpeza de estado do coach ao trocar de redação/restaurar versão.
+
+### 6.6 Fase 5 — Reabertura do cadastro com usuário, e-mail e senha (26/12/2026)
+
+**Nova mudança de ideia:** a restrição "somente Google" foi considerada ruim para parte dos usuários. O aluno passou a poder criar uma conta própria com **nome de usuário, e-mail e senha** e confirmar que o e-mail existe por meio de um **código de 6 dígitos** enviado por e-mail — sem perder a opção de entrar com Google.
+
+**O que foi feito:**
+- Tela de acesso com abas **Entrar** e **Criar conta**.
+- Cadastro com nome de usuário, e-mail, senha forte (8+ caracteres com maiúscula, minúscula, número e símbolo), nome/apelido opcional e nível do aluno.
+- Envio de código de verificação de 6 dígitos (validade 15 min, uso único) e tela dedicada de confirmação, com reenvio e cooldown de 60 s. Em desenvolvimento sem provedor de e-mail, o código aparece na tela (`devCode`). Em produção, o envio usa Resend, Brevo ou SMTP.
+- Login por usuário **ou** e-mail; se a conta ainda não tiver sido verificada, o formulário conduz à tela de código.
+- Recuperação de senha por código de 6 dígitos e redefinição de senha forte.
+- Botão **Entrar com Google** mantido como alternativa; consentimento/privacidade continuam obrigatórios.
+- Validações no cliente alinhadas às regras do servidor (usuário, e-mail e força de senha).
+- Backend já possuía as rotas e testes (`register`, `verify-email`, `resend-verification`, `login`, `forgot-password`, `reset-password`) e não precisou ser reescrito; a suíte permaneceu com **75 testes aprovados**.
+
+**Motivação:** reduzir a barreira de entrada de estudantes que não têm conta Google ou não querem vincular a conta escolar, mantendo a verificação de que o e-mail realmente existe e pertence ao aluno.
+
+### 6.7 Fase 6 — Reorganização da interface em torno de um único lugar para cada informação (27/12/2026)
+
+**Pedido:** a IDE ainda repetia informações e desperdiçava espaço (activity bar sem função, painel de tema no centro, faixa de tutor acima do editor, abas de console/saída de desenvolvedor e sublinhados que podiam cobrir o parágrafo inteiro). O objetivo passou a ser caber tudo em 1366×768 sem texto cortado, com painéis redimensionáveis e sem remover funcionalidades.
+
+**O que foi feito:**
+- **Sidebar esquerda:** apenas lista de redações e tema (oficial, inédito e personalizado), com listas roláveis internamente para não cortar o tema personalizado na dobra.
+- **Centro:** cabeçalho de uma única linha com abas, etapa e **Verificar com tutor**; editor com o máximo de espaço; removida a faixa “TUTOR” acima do editor.
+- **Painel direito:** apenas a conversa com o tutor, com composer fixo embaixo, seletor compacto de nível de ajuda (Ajuda 1–4) e menu de ações/sugestões. O cartão “Tutor ao vivo” foi unificado dentro da conversa.
+- **Painel inferior:** abas **Problemas** e **Nota** (5 competências), recolhível e redimensionável; começa recolhido. Console virou modal acessível por menu/paleta; Saída saiu da interface mantendo o log interno.
+- **Barra de status:** apenas palavras, linhas, nota e estado do tutor; nome do modelo, provedor e latência deixaram de ser exibidos (continuam salvos no histórico).
+- **Demais visões:** busca, estrutura, histórico, extensões, estatísticas, configurações, perfil e console passaram a modais abertos por menus, paleta de comandos e atalhos, sem activity bar.
+- **Diagnósticos:** `markerRangeFor` (Monaco), editor leve e `renderLine` passaram a usar apenas o `trecho` localizável; problemas sem trecho aparecem no painel Problemas e no gutter, sem fallback para a linha/parágrafo inteiro. Trechos sobrepostos priorizam a severidade mais forte sem esconder o restante.
+- **Ajustes de apoio:** `lint.js` ganhou `leadingConnectiveText` para sublinhar o conectivo repetido; `app.js` limpa citações truncadas de IA antes de localizar o trecho; `icons.js` recebeu o ícone `more`; o menu de comandos fica acessível no topo em telas pequenas.
+
+**Evidências:**
+- `npm test`: **75 testes aprovados, 0 falhas**.
+- `node --check` em `app.js`, `editor.js`, `monaco.js`, `lint.js`, `structure.js`, `store.js` e `icons.js`: OK.
+- Verificação estática: todos os IDs referenciados em `app.js` existem em `index.html`; todos os ícones usados existem em `icons.js`.
+- Verificação visual em 1366×768: sidebar sem rolagem externa e tema personalizado visível; cabeçalho, tutor e status sem cortes; painel inferior recolhido com 36 px e alça oculta; modais de busca e console abrindo pelo menu/paleta; sublinhado preciso testado no editor leve e no Monaco.
 
 ---
 
@@ -208,9 +246,9 @@ O trabalho foi conduzido de forma iterativa e incremental:
 | Tutor | Chat reativo sob demanda | Tutor ao vivo híbrido: local instantâneo + IA em pausas/erros graves | Feedback durante a escrita, sem custo/latência de IA a cada tecla (limite ~8k TPM) |
 | Escrita pelo tutor | Prompt genérico pedia "feedback" | Proibição explícita; só perguntas, pistas e microtarefas | Manter o aluno como autor (princípio socrático) |
 | Editor | `textarea` simples | Editor próprio estilo VS Code → Monaco no desktop + leve no celular | Recursos de editor reais sem quebrar em celular/CDN |
-| Interface | Página única de formulário e painéis | Workbench modular: activity bar, abas, painéis, paleta, atalhos | Aproximar dos ambientes que os alunos já conhecem (VS Code) |
-| Diagnósticos | Lista de erros à parte | Sublinhados no editor + painel Problemas + outline + ghost hint | "Erros como diagnósticos de código" |
-| Login | Usuário/e-mail/senha + botão Google | Interface **somente Google** (backend mantém fluxos opcionais) | Menos atrito, menos senha para gerenciar; foco no estudante |
+| Interface | Página única de formulário e painéis | Workbench modular reorganizado: sidebar única (redações/tema), cabeçalho único, tutor à direita, painel inferior (Problemas/Nota), modais e paleta/atalhos | Aproximar dos ambientes que os alunos já conhecem sem repetir informação |
+| Diagnósticos | Lista de erros à parte | Sublinhados precisos no trecho + painel Problemas + outline + cartão único do tutor ao vivo | "Erros como diagnósticos de código" sem escrever pelo aluno |
+| Login | Usuário/e-mail/senha + botão Google | Interface somente Google (20/12) → reaberta em 26/12 para usuário/e-mail/senha com código de verificação **e** Google | Menos atrito inicial, mas sem excluir quem não usa ou não quer vincular conta Google |
 | Banco em produção | SQLite no disco efêmero do Render | TiDB Cloud Starter (MySQL compatível, SSL) + SQLite local | Contas não podem sumir em redeploy; sem cartão de crédito |
 | Custos/infra | Make/Sheets e possível MySQL pago | Apps Script gratuito + Render Free + TiDB Starter + IA gratuita | Sustentabilidade do projeto e realidade escolar |
 | E-mail | Código exibido na tela (`devCode`) | Resend/Brevo/SMTP em produção, com bloqueios e rollback | Verificação real de contas com segurança |
@@ -223,7 +261,7 @@ O trabalho foi conduzido de forma iterativa e incremental:
 - **IA em tempo real a cada tecla:** inviável pelo custo/limite gratuito; adotado o linter local + coach IA em pausas.
 - **Depender de MySQL local no Render:** impossível por `localhost`; adotado TiDB em nuvem.
 - **Ollama local no servidor Render:** não funciona (localhost do notebook não é acessível pelo Render); mantido apenas como opção para uso local.
-- **Manter cadastro/senha na UI:** substituído por Google-only na interface (backend preservado).
+- **Manter cadastro/senha na UI:** chegaram a ser removidos na fase Google-only (20/12), mas a decisão foi revertida em 26/12/2026 para permitir conta própria com verificação de e-mail.
 - **Dashboard de pesquisa misturado ao aluno:** reconhecido como problema no plano; separação de perfis/rotas ainda é pendência.
 
 ---
@@ -240,7 +278,7 @@ O trabalho foi conduzido de forma iterativa e incremental:
 - Split view para comparar versão/texto e modo zen.
 - Console adaptado com comandos temáticos.
 - Busca global entre redações e quick open.
-- Login Google-only com consentimento/privacidade.
+- Cadastro/login com usuário, e-mail e senha + código de verificação de 6 dígitos, recuperação de senha e login com Google.
 - Deploy persistente sem cartão (Render Free + TiDB Starter).
 - Pipeline de avaliação com auditoria e faixa de confiança.
 - Suíte de testes ampla (75 casos) e smoke test local.
@@ -265,7 +303,7 @@ O trabalho foi conduzido de forma iterativa e incremental:
 ## 9. Estado atual da solução
 
 ### 9.1 Frontend / interface
-- `public/index.html` — shell da IDE e tela de login Google-only.
+- `public/index.html` — shell da IDE e tela de login/cadastro (usuário/e-mail/senha com verificação de código + Google).
 - `public/styles.css` — tema escuro estilo VS Code, layout responsivo, painéis redimensionáveis, split/diff, console, tutor ao vivo, zen.
 - `public/js/`:
   - `app.js` — controlador principal (estado, login, editor, tutor, painéis, atalhos, comandos);
@@ -402,12 +440,12 @@ Comando: `npm test` (`node --test tests/*.test.js`) — **75 testes, 75 aprovado
 1. **Problema (1–2 min):** correção de redação com IA é escalável, mas erra evidências, dá notas contraditórias e pode escrever pelo aluno.
 2. **Evolução da proposta (2 min):** mostrar a linha do tempo — MVP corretor → estúdio → IDE de redação com tutor ao vivo. Destacar que cada mudança nasceu de uma limitação observada.
 3. **Demonstração ao vivo (5–7 min):**
-   - abrir a IDE e mostrar activity bar, abas, outline e busca;
+   - abrir a IDE e mostrar sidebar de redações/tema, abas, painel Problemas/Nota, tutor e busca/outline pelos menus e paleta;
    - escrever um parágrafo e mostrar diagnósticos aparecendo no editor e no painel Problemas;
    - mostrar o tutor ao vivo local (pergunta + pista + microtarefa) e explicar que a IA só entra em pausas/erros graves;
    - criar uma versão (`Ctrl+S`), abrir o histórico e comparar com diff/split;
-   - usar o console (`tema`, `diagnostico`, `tutor ...`);
-   - mostrar login Google-only e explicar a segurança.
+   - abrir o console pelo menu Ver/paleta e usar `tema`, `diagnostico`, `tutor ...`;
+   - mostrar a tela de login/cadastro: criar conta com usuário/e-mail/senha, confirmar o código de 6 dígitos e explicar a opção Entrar com Google.
 4. **Confiabilidade (2 min):** explicar o pipeline: IA classifica e cita → código valida evidência, aplica nota zero e calcula nota. Mostrar que o código não confia na nota do modelo.
 5. **Infraestrutura e ética (1–2 min):** Render Free + TiDB Cloud Starter sem cartão; dados sensíveis; estimativa formativa (não oficial).
 6. **Resultados e limitações (2 min):** 75 testes, smoke test; o que ainda falta (avaliação humana, golden set, testes com alunos).
@@ -450,6 +488,10 @@ Comando: `npm test` (`node --test tests/*.test.js`) — **75 testes, 75 aprovado
 | POST | `/api/tutor/analyze` | Análise socrática (verify/chat/aula/live) |
 | POST | `/api/tutor/coach` | Coach ao vivo (pergunta/pista/microtarefa, sem nota) |
 | GET | `/api/tutor/providers` | Provedores de IA configurados |
+| POST | `/api/auth/register` | Cria conta com usuário, e-mail e senha e envia código de verificação |
+| POST | `/api/auth/verify-email` | Confirma o código de 6 dígitos e cria a sessão |
+| POST | `/api/auth/login` | Login por usuário ou e-mail e senha |
+| POST | `/api/auth/forgot-password` / `/reset-password` | Recuperação/redefinição de senha por código |
 | GET | `/api/auth/oauth/:provider` | Inicia login social (Google na interface) |
 | GET/POST | `/api/auth/oauth/:provider/callback` | Callback OAuth e criação de sessão |
 | POST | `/api/auth/logout` | Encerra sessão e limpa cookie |

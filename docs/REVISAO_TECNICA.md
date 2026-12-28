@@ -7,7 +7,7 @@
 - Pipeline de avaliação valida evidências citadas pelo modelo e recalcula notas por regras determinísticas.
 - Integrações de IA: Groq, Gemini, OpenAI compatível e endpoint local compatível com OpenAI.
 - Persistência SQLite local e MySQL; em produção no Render Free, o `render.yaml` usa **TiDB Cloud Starter** (MySQL compatível, sem disco efêmero).
-- Autenticação real com scrypt, sessão em cookie `HttpOnly` assinado, verificação de e-mail, recuperação de senha, logout no servidor e **login com Google** via OAuth 2.0/OpenID Connect (a interface exibe somente o Google; o backend mantém suporte opcional a GitHub/Apple).
+- Autenticação real com scrypt, sessão em cookie `HttpOnly` assinado, cadastro/login com usuário, e-mail e senha + verificação por código de 6 dígitos, recuperação de senha, logout no servidor e **login com Google** via OAuth 2.0/OpenID Connect (o backend mantém suporte opcional a GitHub/Apple).
 - Integração opcional com Google Apps Script/Sheets para registrar métricas sem enviar o texto integral da redação.
 
 ## Ajustes feitos nesta revisão
@@ -17,7 +17,7 @@
 3. Definido `openai/gpt-oss-20b` como modelo padrão Groq de referência, evitando usar por padrão um modelo marcado como Preview. O usuário ainda pode selecionar outro modelo suportado.
 4. Corrigido envio da chave Gemini: agora usa o header `x-goog-api-key`, em vez de colocar a chave na URL.
 5. Evitado repetir automaticamente chamadas que retornam HTTP 429 nos provedores Gemini e OpenAI-compatíveis, pois isso tende a consumir tentativas sem resolver a cota excedida.
-6. Workbench evoluída para uma IDE de redação estilo VS Code: Monaco Editor no desktop (com linguagem `redacao`, diagnósticos, hover, code actions, folding, outline e autocomplete) e editor leve próprio no celular/fallback; activity bar com busca global, estrutura, histórico de versões, extensões, temas e estatísticas; breadcrumbs, split view com diff, modo foco/zen, console de comandos, tutor ao vivo local + IA e pacotes de repertório.
+6. Workbench evoluída para uma IDE de redação estilo VS Code: Monaco Editor no desktop (com linguagem `redacao`, diagnósticos, hover, code actions, folding, outline e autocomplete) e editor leve próprio no celular/fallback; layout reorganizado para que cada informação apareça em um único lugar — sidebar única (redações e tema), cabeçalho central de uma linha (abas, etapa e verificar), tutor à direita com composer fixo e um único cartão “Tutor ao vivo”, painel inferior recolhível (Problemas e Nota com 5 competências), barra de status enxuta e demais visões (busca global, estrutura, histórico, extensões, estatísticas, configurações, perfil e console) como modais via paleta, menus e atalhos; sublinhado apenas no trecho real do diagnóstico; split view com diff, modo foco/zen, pacotes de repertório e layout redimensionável.
 7. Criado guia passo a passo para executar no Linux Mint e validar API/banco.
 8. Adicionada validação explícita para impedir configuração inválida de `DB_ENGINE`.
 9. A interface/API não apresenta mais Ollama em `localhost` como configurado quando o app está em produção no Render.
@@ -28,7 +28,7 @@
 14. Criado guia de implantação, limitações, segurança e privacidade.
 15. ZIP de entrega deve excluir `.env`, `.env.tidb`, banco de dados de desenvolvimento, `.git` e `node_modules`.
 16. Adicionados módulos de IDE (`structure.js`, `coach.js`, `diff.js`, `terminal.js`, `monaco.js`), endpoint `POST /api/tutor/coach` (prompt/parser próprios) e testes em `tests/ide.test.js`.
-17. Tela de login simplificada para **Google-only** na interface, com consentimento, aviso de privacidade e restauração de sessão via `/api/auth/me`; o backend preserva os fluxos opcionais.
+17. Tela de login com consentimento, aviso de privacidade e restauração de sessão via `/api/auth/me`, oferecendo **cadastro/login com usuário, e-mail e senha + código de verificação por e-mail** e **Entrar com Google**. A restrição Google-only da etapa anterior foi revertida em 26/12/2026 para ampliar o acesso dos estudantes.
 
 ## Testes executados
 

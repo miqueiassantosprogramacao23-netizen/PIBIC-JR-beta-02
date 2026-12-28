@@ -39,6 +39,32 @@ export function lineOfIndex(text, index) {
   return String(text).slice(0, index).split('\n').length;
 }
 
+/**
+ * Blocos de parágrafo separados por linha em branco. Quando o texto não tem
+ * linha em branco, aceita parágrafos separados por uma quebra simples — desde
+ * que as linhas pareçam frases completas, para não dividir uma introdução
+ * quebrada visualmente em várias linhas.
+ */
+export function splitParagraphBlocks(text) {
+  const source = String(text ?? '').replace(/\r\n/g, '\n').trim();
+  if (!source) return [];
+  const blocks = source
+    .split(/\n\s*\n/)
+    .map((block) => block.trim())
+    .filter(Boolean);
+  if (blocks.length > 1) return blocks;
+
+  const lines = source
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (lines.length <= 1) return blocks;
+  const looksLikeParagraphs =
+    lines.every((line) => countWords(line) >= 4) &&
+    lines.filter((line) => /[.!?…]["'”’)]?$/.test(line)).length >= 2;
+  return looksLikeParagraphs ? lines : blocks;
+}
+
 export function splitParagraphs(text) {
   const source = String(text ?? '').replace(/\r\n/g, '\n');
   const blocks = source.split(/\n\s*\n/).map((block) => block.trim()).filter(Boolean);

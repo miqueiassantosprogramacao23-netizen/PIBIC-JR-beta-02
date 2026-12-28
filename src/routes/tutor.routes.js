@@ -13,7 +13,8 @@ import {
   MATRIZ_VERSION
 } from '../ai/prompt-builder.js';
 import { parseDualTutorResponse, parseCoachResponse } from '../ai/response-parser.js';
-import { runEvaluationPipeline } from '../ai/evaluation-pipeline.js';
+import { runEvaluationPipeline, isGenericFeedback } from '../ai/evaluation-pipeline.js';
+import { filterAnsweredQuestions, resolveEvaluationScope } from '../ai/text-scope.js';
 import { dispatchSheetsWebhook } from '../integrations/sheets-webhook.js';
 
 const VALID_STAGES = new Set(['introducao', 'desenvolvimento', 'conclusao', 'completa']);
@@ -96,11 +97,14 @@ export function createTutorRouter({ config, repository }) {
       const normalizedStage = VALID_STAGES.has(etapa) ? etapa : 'completa';
       const normalizedLevel = normalizeStudentLevel(nivelAluno);
       const normalizedHelp = normalizeHelpLevel(nivelAjuda);
+      const coachScope = resolveEvaluationScope({ essayText: essay, etapa: normalizedStage });
       const aiProvider = createAIProvider(config, overrideProvider, overrideModel);
 
       const localDiagnosis = localCoach && typeof localCoach === 'object'
         ? {
             headline: String(localCoach.headline || '').slice(0, 100),
+            message: String(localCoach.message || '').slice(0, 220),
+            trecho: String(localCoach.trecho || '').slice(0, 120),
             focus: String(localCoach.focus || 'GERAL').slice(0, 8),
             code: String(localCoach.code || '').slice(0, 60),
             line: Number(localCoach.line) || null
@@ -108,7 +112,7 @@ export function createTutorRouter({ config, repository }) {
         : null;
 
       const systemPrompt = buildCoachSystemPrompt({
-        etapa: normalizedStage,
+        etapa: coachScope.effectiveStage,
         tema,
         nivelAluno: normalizedLevel,
         nivelAjuda: normalizedHelp,
@@ -116,7 +120,7 @@ export function createTutorRouter({ config, repository }) {
       });
       const messages = buildCoachUserMessages({
         essayText: essay,
-        etapa: normalizedStage,
+        etapa: coachScope.effectiveStage,
         currentLine,
         selection,
         diagnostics
@@ -136,6 +140,13 @@ export function createTutorRouter({ config, repository }) {
         const maxLine = Math.max(1, essay.split(/\r?\n/).length);
         coach.line = Math.min(Math.max(1, coach.line), maxLine);
       }
+      if (isGenericFeedback(coach.message) && fallback.message) {
+        coach.message = String(fallback.message);
+      }
+      coach.questions = filterAnsweredQuestions(coach.questions, essay, {
+        limit: 2,
+        scope: coachScope
+      });
 
       return res.json({
         mode: 'coach',
@@ -184,6 +195,8 @@ export function createTutorRouter({ config, repository }) {
           error: `O texto excede o limite de ${MAX_ESSAY_CHARS} caracteres.`
         });
       }
+
+      const scope = resolveEvaluationScope({ essayText: essay, etapa: normalizedStage });
 
       if (String(question || '').length > MAX_QUESTION_CHARS) {
         return res.status(413).json({
@@ -249,7 +262,7 @@ export function createTutorRouter({ config, repository }) {
       }
 
       const systemPrompt = buildSystemPrompt({
-        etapa: normalizedStage,
+        etapa: scope.effectiveStage,
         tema,
         nivelAluno: normalizedLevel,
         nivelAjuda: normalizedHelp,
@@ -259,7 +272,7 @@ export function createTutorRouter({ config, repository }) {
         history,
         essayText: essay,
         question,
-        etapa: normalizedStage
+        etapa: scope.effectiveStage
       });
 
       // Múltiplas passadas só fazem sentido quando existe nota para comparar.
@@ -305,18 +318,23 @@ export function createTutorRouter({ config, repository }) {
           promptVersion: PROMPT_VERSION,
           matrizVersion: MATRIZ_VERSION,
           provider: avaliacao.aiResult.provider,
-          model: avaliacao.aiResult.model
+          model: avaliacao.aiResult.model,
+          scope
         });
       }
 
-      const totais = avaliacoes.map(
-        (item) => Number(item.pipeline?.metricas_sistema?.nota_total) || 0
-      );
+      const totais = avaliacoes
+        .map((item) => item.pipeline?.metricas_sistema?.nota_total)
+        .filter((value) => value != null && Number.isFinite(Number(value)))
+        .map((value) => Number(value));
       const ordenados = [...totais].sort((a, b) => a - b);
-      const mediana = ordenados[Math.floor(ordenados.length / 2)];
+      const mediana = ordenados.length > 0 ? ordenados[Math.floor(ordenados.length / 2)] : null;
       const escolhida =
-        avaliacoes.find((item) => (Number(item.pipeline?.metricas_sistema?.nota_total) || 0) === mediana) ||
-        avaliacoes[0];
+        (mediana != null
+          ? avaliacoes.find(
+              (item) => Number(item.pipeline?.metricas_sistema?.nota_total) === mediana
+            )
+          : null) || avaliacoes[0];
 
       const aiResult = escolhida.aiResult;
       const pipeline = escolhida.pipeline;
@@ -330,7 +348,7 @@ export function createTutorRouter({ config, repository }) {
 
       // Webhook do Google Sheets apenas em verificações completas com texto.
       let webhookResult = { status: 'skipped' };
-      if (normalizedMode === 'verify' && recordToSheets && hasEssay) {
+      if (normalizedMode === 'verify' && recordToSheets && hasEssay && scope.complete) {
         webhookResult = await dispatchSheetsWebhook(config.webhook, {
           timestamp: new Date().toISOString(),
           sessionId,
@@ -380,19 +398,23 @@ export function createTutorRouter({ config, repository }) {
               estimatedLines
             });
 
-            evaluationId = await repository.saveEvaluation({
-              sessionId,
-              submissionId,
-              aiProvider: aiResult.provider,
-              aiModel: aiResult.model,
-              metricas: parsed.metricas_sistema,
-              latencyMs: totalLatency,
-              usage: totalUsage,
-              webhookStatus: webhookResult.status
-            });
+            // Avaliações parciais não têm nota total e as colunas históricas são
+            // NOT NULL: persistimos só a submissão, sem inventar zero no banco.
+            if (scope.complete) {
+              evaluationId = await repository.saveEvaluation({
+                sessionId,
+                submissionId,
+                aiProvider: aiResult.provider,
+                aiModel: aiResult.model,
+                metricas: parsed.metricas_sistema,
+                latencyMs: totalLatency,
+                usage: totalUsage,
+                webhookStatus: webhookResult.status
+              });
 
-            if (webhookResult.status === 'failed' && evaluationId) {
-              await repository.updateWebhookStatus(evaluationId, 'failed', webhookResult.error);
+              if (webhookResult.status === 'failed' && evaluationId) {
+                await repository.updateWebhookStatus(evaluationId, 'failed', webhookResult.error);
+              }
             }
           }
         } catch (err) {
@@ -404,6 +426,9 @@ export function createTutorRouter({ config, repository }) {
         sessionId,
         mode: normalizedMode,
         etapa: normalizedStage,
+        etapa_efetiva: scope.effectiveStage,
+        avaliacao_completa: scope.complete,
+        partes_nao_avaliadas: scope.missingParts,
         nivelAluno: normalizedLevel,
         nivelAjuda: normalizedHelp,
         provider: aiResult.provider,
@@ -418,7 +443,7 @@ export function createTutorRouter({ config, repository }) {
           warning: dbWarning
         },
         consistencia:
-          passCount > 1
+          passCount > 1 && totais.length > 0
             ? {
                 passadas: passCount,
                 notas: totais,

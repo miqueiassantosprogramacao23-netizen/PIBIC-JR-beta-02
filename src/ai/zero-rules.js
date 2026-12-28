@@ -1,4 +1,5 @@
 import { copyRatio, countWords, estimateLines, keywordStems, themeCoverage, truncate } from './text-utils.js';
+import { resolveEvaluationScope } from './text-scope.js';
 
 const PROMPT_INJECTION_RE =
   /(\b(ignore|desconsidere|esque[cç]a)\b[^\n.]{0,60}\b(instru[cç][oõ]es|regras|comandos|prompt)\b)|(\b(atribua|d[eê]|conceda|d[eê]em|deem)\b[^\n.]{0,30}\b(1000|mil pontos|nota m[aá]xima)\b)|(<\|im_start\|>|<\|system\|>|\bsystem prompt\b)|\bvoc[eê] (é|e) (agora )?(um|uma) (avaliador|corretor)\b/gi;
@@ -45,11 +46,13 @@ export function detectZeroRisk({
   essayText = '',
   tema = '',
   motivators = [],
-  etapa = 'completa'
+  etapa = 'completa',
+  scope = null
 } = {}) {
   const text = String(essayText ?? '');
   const words = countWords(text);
   const lines = estimateLines(text);
+  const resolvedScope = scope || resolveEvaluationScope({ essayText: text, etapa });
   const motivos = [];
 
   const zero = (codigo, mensagem, extra = {}) =>
@@ -59,7 +62,7 @@ export function detectZeroRisk({
 
   if (!text.trim()) {
     zero('TEXTO_VAZIO', 'Nenhum texto foi enviado.');
-  } else if (etapa === 'completa' && lines <= 7) {
+  } else if (resolvedScope.complete && lines <= 7) {
     zero(
       'TEXTO_INSUFICIENTE',
       `Texto com aproximadamente ${lines} linha(s). O ENEM anula redações com até 7 linhas.`

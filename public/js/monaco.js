@@ -488,20 +488,18 @@ function markerSeverity(monaco, severity) {
 }
 
 function markerRangeFor(model, monaco, problem) {
-  const lineCount = model.getLineCount();
-  const line = Math.min(Math.max(1, Number(problem.line) || 1), lineCount);
-  const lineText = model.getLineContent(line);
-  const maxCol = Math.max(1, lineText.length + 1);
-
-  if (problem.trecho) {
-    const clean = String(problem.trecho).trim();
-    const exact = lineText.indexOf(clean);
-    const index = exact >= 0 ? exact : lineText.toLowerCase().indexOf(clean.toLowerCase());
-    if (index >= 0) {
-      return new monaco.Range(line, index + 1, line, Math.min(maxCol, index + clean.length + 1));
-    }
-  }
-  return new monaco.Range(line, 1, line, maxCol);
+  if (!problem?.trecho) return null;
+  const clean = String(problem.trecho).trim();
+  if (!clean) return null;
+  // Busca no texto completo do modelo para localizar o trecho exato mesmo
+  // quando o aluno quebra o parágrafo em várias linhas.
+  const source = model.getValue();
+  const exact = source.indexOf(clean);
+  const index = exact >= 0 ? exact : source.toLowerCase().indexOf(clean.toLowerCase());
+  if (index < 0) return null;
+  const start = model.getPositionAt(index);
+  const end = model.getPositionAt(index + clean.length);
+  return new monaco.Range(start.lineNumber, start.column, end.lineNumber, end.column);
 }
 
 export class MonacoEssayEditor {
@@ -611,30 +609,23 @@ export class MonacoEssayEditor {
 
   setProblems(problems) {
     this.problems = Array.isArray(problems) ? problems : [];
-    const markers = this.problems.map((problem) => ({
-      severity: markerSeverity(this.monaco, problem.severity),
-      startLineNumber: Math.min(Math.max(1, Number(problem.line) || 1), this.model.getLineCount()),
-      startColumn: 1,
-      endLineNumber: Math.min(Math.max(1, Number(problem.line) || 1), this.model.getLineCount()),
-      endColumn: 2,
-      message: [problem.message, problem.hint, problem.competencia ? `[${problem.competencia}]` : '']
-        .filter(Boolean)
-        .join('\n'),
-      code: problem.code || undefined,
-      source: problem.source === 'ia' ? 'Tutor IA' : problem.source === 'sistema' ? 'Regras ENEM' : 'Tutor local'
-    }));
-    const ranged = this.problems.map((problem, index) => ({
-      ...markers[index],
-      ...(() => {
-        const range = markerRangeFor(this.model, this.monaco, problem);
-        return {
-          startLineNumber: range.startLineNumber,
-          startColumn: range.startColumn,
-          endLineNumber: range.endLineNumber,
-          endColumn: range.endColumn
-        };
-      })()
-    }));
+    const ranged = [];
+    for (const problem of this.problems) {
+      const range = markerRangeFor(this.model, this.monaco, problem);
+      if (!range) continue;
+      ranged.push({
+        severity: markerSeverity(this.monaco, problem.severity),
+        startLineNumber: range.startLineNumber,
+        startColumn: range.startColumn,
+        endLineNumber: range.endLineNumber,
+        endColumn: range.endColumn,
+        message: [problem.message, problem.hint, problem.competencia ? `[${problem.competencia}]` : '']
+          .filter(Boolean)
+          .join('\n'),
+        code: problem.code || undefined,
+        source: problem.source === 'ia' ? 'Tutor IA' : problem.source === 'sistema' ? 'Regras ENEM' : 'Tutor local'
+      });
+    }
     this.monaco.editor.setModelMarkers(this.model, 'redacao', ranged);
   }
 
@@ -653,7 +644,7 @@ export class MonacoEssayEditor {
     this.editor.updateOptions({ wordWrap: this.wordWrap ? 'on' : 'off' });
   }
 
-  focusLine(line, { select = true } = {}) {
+  focusLine(line, { select = false } = {}) {
     const total = this.model.getLineCount();
     const target = Math.min(Math.max(1, Number(line) || 1), total);
     const maxColumn = this.model.getLineMaxColumn(target);

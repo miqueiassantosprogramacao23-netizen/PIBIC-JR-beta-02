@@ -141,10 +141,11 @@ test('POST /api/tutor/analyze valida evidências, calcula nota no código e audi
     assert.equal(metricas.nota_total, 760);
     assert.equal(metricas.nota_maxima, 1000);
 
-    // Evidência inventada foi descartada; todos os erros restantes são literais.
+    // Evidência inventada foi descartada; nenhum erro é sintetizado pelo código.
     assert.equal(data.auditoria.evidencias.aceitos, 1);
     assert.equal(data.auditoria.evidencias.descartados, 1);
-    assert.ok(data.auditoria.erros_sintetizados >= 1);
+    assert.equal(data.auditoria.erros_sintetizados, 0);
+    assert.equal(metricas.erros_categorizados.length, 1);
     for (const erro of metricas.erros_categorizados) {
       assert.ok(erro.trecho, `erro sem trecho: ${erro.codigo_erro}`);
       assert.ok(
@@ -152,17 +153,13 @@ test('POST /api/tutor/analyze valida evidências, calcula nota no código e audi
         `trecho não literal: ${erro.trecho}`
       );
       assert.ok(erro.linha >= 1);
+      assert.doesNotMatch(erro.descricao, /Revise o trecho/i);
     }
 
-    // Consistência: toda competência abaixo de 200 tem apontamento.
-    for (const key of ['c1', 'c2', 'c3', 'c4', 'c5']) {
-      if (metricas[`nota_${key}`] < 200) {
-        assert.ok(
-          metricas.erros_categorizados.some((erro) => erro.competencia === key.toUpperCase()),
-          `${key.toUpperCase()} sem apontamento`
-        );
-      }
-    }
+    // Competências sem apontamento real não ganham erro inventado.
+    assert.ok(
+      !metricas.erros_categorizados.some((erro) => ['C2', 'C3', 'C4', 'C5'].includes(erro.competencia))
+    );
 
     assert.equal(data.auditoria.prompt_version, '2026-12-18.1');
     assert.equal(data.auditoria.matriz_version, 'ENEM-2024+');
@@ -188,6 +185,54 @@ test('POST /api/tutor/analyze valida evidências, calcula nota no código e audi
     assert.equal(multiData.consistencia.passadas, 2);
     assert.equal(multiData.consistencia.notas.length, 2);
     assert.equal(multiData.consistencia.variacao, 0);
+  } finally {
+    await app.locals.dbAdapter.close();
+    await new Promise((resolve) => server.close(resolve));
+    await new Promise((resolve) => mock.close(resolve));
+  }
+});
+
+test('POST /api/tutor/analyze com apenas a introdução devolve avaliação parcial sem nota total e sem gravar zero', async () => {
+  const mock = await startMockProvider();
+  const { port: mockPort } = mock.address();
+  const config = getConfig({
+    PORT: '0',
+    DB_ENGINE: 'sqlite',
+    SQLITE_PATH: ':memory:',
+    AI_PROVIDER: 'local',
+    AI_MODEL: 'mock-socratic',
+    LOCAL_AI_BASE_URL: `http://127.0.0.1:${mockPort}/v1`
+  });
+  const app = createApp(config);
+  const server = app.listen(0);
+
+  try {
+    const { port } = server.address();
+    const baseUrl = `http://127.0.0.1:${port}`;
+    const intro = ESSAY.split('\n\n')[0];
+    const res = await fetch(`${baseUrl}/api/tutor/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'verify',
+        etapa: 'completa',
+        tema: TEMA,
+        essayText: intro,
+        recordToSheets: false
+      })
+    });
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(data.avaliacao_completa, false);
+    assert.equal(data.etapa_efetiva, 'introducao');
+    assert.equal(data.metricas_sistema.nota_total, null);
+    assert.equal(data.metricas_sistema.nota_maxima, null);
+    assert.equal(data.metricas_sistema.nota_c5, null);
+    assert.ok(data.partes_nao_avaliadas.includes('desenvolvimento_1'));
+    assert.ok(data.partes_nao_avaliadas.includes('conclusao'));
+    assert.equal(data.metricas_sistema.risco_nota_zero, false);
+    assert.equal(data.persistence.warning, null);
+    assert.equal(data.persistence.evaluationId, null, 'avaliação parcial não grava nota zero no banco');
   } finally {
     await app.locals.dbAdapter.close();
     await new Promise((resolve) => server.close(resolve));

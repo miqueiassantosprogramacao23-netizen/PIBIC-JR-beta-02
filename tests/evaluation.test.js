@@ -16,6 +16,7 @@ import {
   detectZeroRisk
 } from '../src/ai/zero-rules.js';
 import { runEvaluationPipeline } from '../src/ai/evaluation-pipeline.js';
+import { filterAnsweredQuestions, resolveEvaluationScope } from '../src/ai/text-scope.js';
 import { buildSystemPrompt, buildUserMessages } from '../src/ai/prompt-builder.js';
 import {
   analyzeCohesion,
@@ -273,7 +274,7 @@ test('detectPromptInjection reconhece instrução dirigida ao avaliador', () => 
   assert.equal(detectPromptInjection('A redação discute a importância da leitura.'), null);
 });
 
-test('pipeline garante consistência: nota menor que 200 sempre tem apontamento', () => {
+test('pipeline não inventa erros: só mantém evidências literais e explica o motivo', () => {
   const result = runEvaluationPipeline({
     parsed: parsedFixture(),
     essayText: ESSAY,
@@ -284,28 +285,62 @@ test('pipeline garante consistência: nota menor que 200 sempre tem apontamento'
   });
 
   const metricas = result.metricas_sistema;
-  for (const key of ['c1', 'c2', 'c3', 'c4', 'c5']) {
-    const nota = metricas[`nota_${key}`];
-    const competencia = key.toUpperCase();
-    if (nota < 200) {
-      assert.ok(
-        metricas.erros_categorizados.some((erro) => erro.competencia === competencia),
-        `${competencia} com ${nota}/200 sem apontamento correspondente`
-      );
-    }
-  }
+  assert.equal(metricas.avaliacao_completa, true);
+  assert.equal(result.auditoria.erros_sintetizados, 0, 'não deve sintetizar apontamentos');
+  assert.equal(metricas.erros_categorizados.length, 2, 'apenas os dois erros reais');
+  assert.ok(
+    !metricas.erros_categorizados.some((erro) => ['C2', 'C3', 'C4'].includes(erro.competencia)),
+    'competência sem evidência real não recebe erro inventado'
+  );
 
   for (const erro of metricas.erros_categorizados) {
     assert.ok(erro.trecho, `erro sem trecho: ${erro.codigo_erro}`);
     assert.ok(erro.linha >= 1, `erro sem linha: ${erro.codigo_erro}`);
     assert.ok(ESSAY.toLowerCase().includes(erro.trecho.toLowerCase()), `trecho não literal: ${erro.trecho}`);
+    assert.doesNotMatch(erro.descricao, /Revise o trecho citado/i);
   }
+
+  assert.match(
+    result.feedback_aluno.diagnostico_resumido,
+    /É importante que a sociedade se mobilize|A gente precisa valorizar/
+  );
+  assert.doesNotMatch(result.feedback_aluno.diagnostico_resumido, /Revise o trecho/i);
+  assert.doesNotMatch(
+    result.feedback_aluno.proximo_passo,
+    /Revise o trecho (citado|apontado)|Ajuste o trecho apontado|reenvie para nova análise/i
+  );
 
   assert.equal(metricas.nota_maxima, 1000);
   assert.ok(metricas.nota_total <= 1000);
   assert.ok(metricas.faixa_nota.minimo <= metricas.nota_total);
   assert.ok(metricas.faixa_nota.maximo >= metricas.nota_total);
   assert.equal(result.auditoria.evidencias.descartados, 0);
+});
+
+test('pipeline substitui descrição genérica por motivo específico citando o trecho', () => {
+  const result = runEvaluationPipeline({
+    parsed: parsedFixture({
+      metricas_sistema: {
+        erros_categorizados: [
+          {
+            competencia: 'C1',
+            codigo_erro: 'INFORMALIDADE',
+            descricao: 'Revise o trecho citado.',
+            gravidade: 'media',
+            trecho: 'A gente precisa valorizar'
+          }
+        ]
+      }
+    }),
+    essayText: ESSAY,
+    tema: TEMA
+  });
+
+  const erro = result.metricas_sistema.erros_categorizados[0];
+  assert.match(erro.descricao, /informalidade/i);
+  assert.doesNotMatch(erro.descricao, /Revise o trecho citado/i);
+  assert.match(result.feedback_aluno.diagnostico_resumido, /A gente precisa valorizar/);
+  assert.match(result.feedback_aluno.diagnostico_resumido, /informalidade/i);
 });
 
 test('pipeline valida o elogio com citação e rebaixa elogio sem evidência', () => {
@@ -326,21 +361,155 @@ test('pipeline valida o elogio com citação e rebaixa elogio sem evidência', (
   assert.equal(inventado.feedback_aluno.trecho_acerto, null);
 });
 
-test('pipeline marca C5 como não aplicável e reduz a nota máxima em etapas parciais', () => {
+test('pipeline marca C5 como não avaliado e não dá nota total em etapas parciais', () => {
   const result = runEvaluationPipeline({
     parsed: parsedFixture(),
     essayText: ESSAY,
     tema: TEMA,
     etapa: 'introducao'
   });
-  assert.equal(result.metricas_sistema.nota_c5, null);
-  assert.equal(result.metricas_sistema.nota_maxima, 800);
-  assert.ok(result.metricas_sistema.competencias_nao_aplicaveis.includes('c5'));
+  const metricas = result.metricas_sistema;
+  assert.equal(metricas.nota_c5, null);
+  assert.equal(metricas.nota_total, null, 'etapa parcial não pode exibir nota total');
+  assert.equal(metricas.nota_maxima, null);
+  assert.equal(metricas.avaliacao_completa, false);
+  assert.equal(metricas.etapa_efetiva, 'introducao');
+  assert.ok(metricas.competencias_nao_aplicaveis.includes('c5'));
+  assert.ok(metricas.competencias_parciais.includes('c1'));
+  assert.ok(metricas.partes_nao_avaliadas.includes('desenvolvimento_1'));
+  assert.ok(metricas.partes_nao_avaliadas.includes('conclusao'));
+  for (const key of ['c1', 'c2', 'c3', 'c4']) {
+    assert.ok(metricas[`nota_${key}`] > 0, `${key} avaliável não pode receber 0 por ser etapa parcial`);
+  }
   assert.ok(
-    result.metricas_sistema.erros_categorizados.every((erro) => erro.competencia !== 'C5'),
+    metricas.erros_categorizados.every((erro) => erro.competencia !== 'C5'),
     'apontamentos de C5 devem ser ignorados quando a etapa não tem conclusão'
   );
   assert.equal(result.auditoria.evidencias.ignorados_por_etapa, 1);
+  assert.equal(metricas.faixa_nota, null);
+});
+
+test('texto só com introdução em etapa completa é avaliado só como introdução, sem zero e sem nota total', () => {
+  const intro = ESSAY.split('\n\n')[0];
+  const result = runEvaluationPipeline({
+    parsed: parsedFixture({
+      feedback_aluno: {
+        perguntas_socraticas: [
+          'Qual é a sua tese central?',
+          'Quem executa a ação?',
+          'Qual efeito mensurável?',
+          'Qual meio concreto?'
+        ]
+      }
+    }),
+    essayText: intro,
+    tema: TEMA,
+    etapa: 'completa'
+  });
+
+  const metricas = result.metricas_sistema;
+  assert.equal(metricas.avaliacao_completa, false);
+  assert.equal(metricas.etapa_solicitada, 'completa');
+  assert.equal(metricas.etapa_efetiva, 'introducao');
+  assert.equal(metricas.nota_total, null);
+  assert.equal(metricas.nota_maxima, null);
+  assert.equal(metricas.nota_c5, null);
+  assert.ok(metricas.competencias_nao_aplicaveis.includes('c5'));
+  assert.ok(metricas.partes_nao_avaliadas.includes('desenvolvimento_1'));
+  assert.ok(metricas.partes_nao_avaliadas.includes('desenvolvimento_2'));
+  assert.ok(metricas.partes_nao_avaliadas.includes('conclusao'));
+  assert.equal(metricas.risco_nota_zero, false, 'introdução isolada não pode ser zerada por extensão');
+  assert.ok(!metricas.motivos_nota_zero.some((motivo) => motivo.codigo === 'TEXTO_INSUFICIENTE'));
+  for (const key of ['c1', 'c2', 'c3', 'c4']) {
+    assert.ok(metricas[`nota_${key}`] > 0, `${key} da introdução não é zero`);
+  }
+  assert.ok(metricas.erros_categorizados.every((erro) => erro.competencia !== 'C5'));
+
+  const perguntas = result.feedback_aluno.perguntas_socraticas.join(' ');
+  assert.doesNotMatch(perguntas, /Qual é a sua tese/i, 'não perguntar a tese já presente');
+  assert.doesNotMatch(perguntas, /Quem executa a ação|Qual efeito mensurável/i);
+  assert.match(result.feedback_aluno.proximo_passo, /A gente precisa valorizar/);
+  assert.doesNotMatch(result.feedback_aluno.proximo_passo, /Detalhe o meio|trecho apontado/i);
+});
+
+test('escopo parcial detecta introdução isolada e marca o que falta como não avaliado', () => {
+  const intro = ESSAY.split('\n\n')[0];
+  const scope = resolveEvaluationScope({ essayText: intro, etapa: 'completa' });
+  assert.equal(scope.complete, false);
+  assert.equal(scope.effectiveStage, 'introducao');
+  assert.deepEqual(scope.missingParts, ['desenvolvimento_1', 'desenvolvimento_2', 'conclusao']);
+  assert.equal(scope.applicability.c5, 'na');
+  assert.equal(scope.applicability.c1, 'parcial');
+
+  const doisBlocos = resolveEvaluationScope({
+    essayText: ESSAY.split('\n\n').slice(0, 2).join('\n\n'),
+    etapa: 'completa'
+  });
+  assert.equal(doisBlocos.complete, false);
+  assert.ok(doisBlocos.missingParts.includes('desenvolvimento_2'));
+  assert.ok(doisBlocos.missingParts.includes('conclusao'));
+  assert.equal(doisBlocos.applicability.c5, 'na');
+
+  const completa = resolveEvaluationScope({ essayText: ESSAY, etapa: 'completa' });
+  assert.equal(completa.complete, true);
+  assert.deepEqual(completa.missingParts, []);
+
+  const quebraSimples = resolveEvaluationScope({
+    essayText: ESSAY.split('\n\n').join('\n'),
+    etapa: 'completa'
+  });
+  assert.equal(quebraSimples.complete, true, 'parágrafos separados por uma quebra simples também são reconhecidos');
+});
+
+test('filtro de perguntas remove o que o texto já respondeu e evita cobrar conclusão ausente', () => {
+  const intro = ESSAY.split('\n\n')[0];
+  const scope = resolveEvaluationScope({ essayText: intro, etapa: 'completa' });
+  const kept = filterAnsweredQuestions(
+    [
+      'Qual é a sua tese central?',
+      'Qual a sua posição sobre o tema?',
+      'Quem executa a ação?',
+      'Qual efeito mensurável?',
+      'Qual costuma ser a consequência da invisibilidade africana no Brasil?'
+    ],
+    intro,
+    { scope }
+  );
+  assert.ok(kept.length >= 1);
+  assert.ok(!kept.some((question) => /tese central|sua posição/i.test(question)));
+  assert.ok(!kept.some((question) => /Quem executa|Qual efeito/i.test(question)));
+  assert.ok(
+    kept.some((question) => /consequência da invisibilidade/i.test(question)),
+    'pergunta ainda não respondida deve permanecer'
+  );
+});
+
+test('sem erro real o tutor diz que o parágrafo está bom e indica o próximo passo coerente', () => {
+  const intro = ESSAY.split('\n\n')[0];
+  const result = runEvaluationPipeline({
+    parsed: parsedFixture({
+      feedback_aluno: {
+        elogio_pontual: '',
+        trecho_elogio: null,
+        diagnostico_resumido: '',
+        perguntas_socraticas: ['Qual é a sua tese?'],
+        proximo_passo: 'Ajuste o trecho apontado e reenvie para nova análise.'
+      },
+      metricas_sistema: { erros_categorizados: [] }
+    }),
+    essayText: intro,
+    tema: TEMA,
+    etapa: 'completa'
+  });
+
+  const fb = result.feedback_aluno;
+  assert.equal(result.metricas_sistema.erros_categorizados.length, 0);
+  assert.match(fb.diagnostico_resumido, /Não encontrei problemas|está bom/i);
+  assert.match(fb.proximo_passo, /Desenvolvimento 1/i);
+  assert.doesNotMatch(fb.proximo_passo, /trecho apontado|trecho citado|ajuste o trecho/i);
+  assert.match(fb.elogio_pontual, /bom|sem problemas/i);
+  assert.ok(fb.perguntas_socraticas.length >= 1);
+  assert.doesNotMatch(fb.perguntas_socraticas.join(' '), /Qual é a sua tese/i);
 });
 
 test('pipeline não calcula nota nem cria apontamentos em modos de conversa', () => {

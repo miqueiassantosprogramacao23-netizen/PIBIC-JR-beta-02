@@ -1,7 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { analyzeStructure, detectThesis, detectRepertoire, structureChecklist } from '../public/js/structure.js';
+import {
+  analyzeStructure,
+  detectThesis,
+  detectRepertoire,
+  effectiveStageFor,
+  isIntroductionOnly,
+  structureChecklist
+} from '../public/js/structure.js';
+import { lintEssay } from '../public/js/lint.js';
 import { buildLocalCoach, coachForProblem, coachToText, pickFocusProblem } from '../public/js/coach.js';
 import { diffLines, diffStats, unifiedDiffText, wordDiffSummary } from '../public/js/diff.js';
 import { runTerminalCommand, terminalHelpLines } from '../public/js/terminal.js';
@@ -318,4 +326,38 @@ test('POST /api/tutor/coach valida entrada e retorna intervenção socrática an
     await new Promise((resolve) => server.close(resolve));
     await new Promise((resolve) => mock.close(resolve));
   }
+});
+
+
+test('introdução isolada é tratada como etapa parcial e não como texto insuficiente', () => {
+  const intro = ESSAY.split('\n\n')[0];
+  assert.equal(isIntroductionOnly(intro, 'completa'), true);
+  assert.equal(isIntroductionOnly(intro, 'introducao'), false);
+  assert.equal(effectiveStageFor(intro, 'completa'), 'introducao');
+
+  const problems = lintEssay({ text: intro, stage: 'completa' });
+  assert.ok(!problems.some((problem) => problem.code === 'TEXTO_INSUFICIENTE'));
+  assert.ok(!problems.some((problem) => problem.code === 'ESTRUTURA_INCOMPLETA'));
+
+  const shortComplete = lintEssay({
+    text: 'A educação é importante no Brasil.',
+    stage: 'completa'
+  });
+  assert.ok(shortComplete.some((problem) => problem.code === 'TEXTO_INSUFICIENTE'));
+});
+
+test('tutor local cita o trecho com problema e explica o motivo sem próximo passo genérico', () => {
+  const problem = {
+    id: 'p2',
+    code: 'INFORMALIDADE',
+    competencia: 'C1',
+    severity: 'warning',
+    line: 1,
+    message: "Há uma marca de oralidade no texto. A dissertação exige registro formal.",
+    trecho: 'A gente precisa valorizar'
+  };
+  const coach = coachForProblem(problem, { level: 'intermediario', helpLevel: 2 });
+  assert.match(coach.message, /A gente precisa valorizar/);
+  assert.match(coach.message, /oralidade/i);
+  assert.doesNotMatch(coachToText(coach), /frase apontada|trecho citado|trecho apontado/i);
 });

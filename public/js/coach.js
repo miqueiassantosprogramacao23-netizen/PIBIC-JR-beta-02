@@ -209,7 +209,7 @@ const COMPETENCY_FALLBACK = {
     message: 'Há um ponto de língua portuguesa que precisa de atenção antes de avançar.',
     questions: ['Leia a frase em voz alta: o que soa estranho ou ambíguo?'],
     hint: 'Verifique concordância, pontuação, regência e registro formal.',
-    task: 'Reescreva apenas a frase apontada, mantendo o sentido.'
+    task: 'Reescreva a frase corrigindo o desvio de norma culta, mantendo o sentido.'
   },
   C2: {
     headline: 'Tema e repertório',
@@ -221,7 +221,7 @@ const COMPETENCY_FALLBACK = {
   C3: {
     headline: 'Projeto de texto',
     message: 'A progressão do argumento pode ficar mais clara para o leitor.',
-    questions: ['Qual é a tese e como esse parágrafo a desenvolve?'],
+    questions: ['Como esse parágrafo retoma a tese da introdução e avança um eixo novo?'],
     hint: 'Cada parágrafo deve retomar a tese e avançar um eixo novo.',
     task: 'Escreva o tópico frasal do parágrafo em uma frase.'
   },
@@ -230,7 +230,7 @@ const COMPETENCY_FALLBACK = {
     message: 'A ligação entre as ideias pode ser explicitada com mais precisão.',
     questions: ['Essa ideia soma, contrasta ou conclui em relação à anterior?'],
     hint: 'Use um operador que expresse exatamente essa relação lógica.',
-    task: 'Acrescente ou troque um conectivo na frase apontada.'
+    task: 'Acrescente ou troque um conectivo que explicite a relação entre as ideias.'
   },
   C5: {
     headline: 'Proposta de intervenção',
@@ -397,11 +397,7 @@ export function buildLocalCoach({
     const entry = playbookFor(focusProblem);
     const line = focusProblem.line || null;
     const trecho = quote(focusProblem.trecho || '', 70);
-    const where = line ? `Na linha ${line}` : 'No texto';
-    const diagnosis =
-      helpLevel >= 2
-        ? `${where}, ${lowerFirst(entry.message)}`
-        : `${where}, encontrei um ponto que pode custar pontos na ${focusProblem.competencia}.`;
+    const diagnosis = diagnosisText(focusProblem, entry.message);
     const question = entry.questions?.[0] || 'Como você reescreveria esse trecho?';
     const key = `${focusProblem.code || focusProblem.competencia}:${line || 0}`;
     return {
@@ -460,7 +456,7 @@ export function buildLocalCoach({
     severity: 'info',
     headline: conclusionComplete ? 'Estrutura de pé: agora aprofunde' : 'A estrutura está de pé',
     message: [
-      praise,
+      praise || 'Não encontrei problemas no trecho avaliado: o parágrafo está bom.',
       'O próximo ganho não está em escrever mais, mas em aprofundar a análise: toda afirmação precisa de causa e consequência.'
     ]
       .filter(Boolean)
@@ -487,11 +483,27 @@ function lowerFirst(text) {
   return value.charAt(0).toLowerCase() + value.slice(1);
 }
 
+function diagnosisText(problem, fallbackMessage) {
+  const line = problem?.line || null;
+  const trecho = quote(problem?.trecho || '', 70);
+  const reason = lowerFirst(problem?.message || fallbackMessage || '');
+  if (trecho) {
+    return `No trecho “${trecho}”${line ? ` (linha ${line})` : ''}: ${reason}`;
+  }
+  if (line) return `Na linha ${line}: ${reason}`;
+  return reason;
+}
+
 export function coachToText(coach) {
   if (!coach) return '';
   const parts = [];
   if (coach.headline) parts.push(`**${coach.headline}**`);
-  if (coach.message) parts.push(coach.message);
+  if (coach.message) {
+    const quote = String(coach.trecho || '').trim();
+    const hasQuote =
+      !quote || String(coach.message).toLowerCase().includes(quote.toLowerCase());
+    parts.push(hasQuote ? coach.message : `No trecho “${quote}”: ${coach.message}`);
+  }
   if (Array.isArray(coach.questions) && coach.questions.length) {
     parts.push(coach.questions.map((question) => `- ${question}`).join('\n'));
   }
@@ -509,7 +521,7 @@ export function coachForProblem(problem, { level = 'intermediario', helpLevel = 
     focus: problem.competencia || 'GERAL',
     severity: problem.severity || 'info',
     headline: entry.headline,
-    message: [praise, entry.message].filter(Boolean).join(' '),
+    message: [praise, diagnosisText(problem, entry.message)].filter(Boolean).join(' '),
     questions: entry.questions || [],
     hint: helpLevel >= 2 ? entry.hint : null,
     task: helpLevel >= 2 ? entry.task : null,

@@ -5,7 +5,7 @@ Aplicação Full-Stack em **Node.js + Express** com frontend modular (ES Modules
 - **Banco:** SQLite nativo do Node.js por padrão (zero configuração) ou MySQL opcional.
 - **IA multi-provedor:** Groq, OpenAI, Gemini ou IA local (Ollama/LM Studio), trocável por variável de ambiente ou pela interface.
 - **Correção confiável:** a IA classifica competências e cita trechos; o **código** valida as evidências, aplica regras de nota zero e calcula a nota C1–C5 (0–1000) de forma determinística.
-- **Autenticação real:** a interface oferece **login somente com Google** (OAuth 2.0/OpenID Connect). O backend mantém cadastro/verificação por e-mail, recuperação de senha e suporte opcional a GitHub/Apple para uso futuro. Sessão em cookie `HttpOnly` assinado, restaurada via `/api/auth/me`.
+- **Autenticação real:** a interface oferece **cadastro e login com nome de usuário, e-mail e senha**, com **código de verificação de 6 dígitos enviado por e-mail**, além do **login com Google** (OAuth 2.0/OpenID Connect). Também há recuperação de senha por código; o backend mantém suporte opcional a GitHub/Apple para uso futuro. Sessão em cookie `HttpOnly` assinado, restaurada via `/api/auth/me`.
 - **Tabulação opcional:** métricas enviadas a uma planilha Google Sheets via Google Apps Script (webhook gratuito).
 
 > A nota exibida é uma **estimativa formativa**, não uma correção oficial do INEP.
@@ -37,15 +37,15 @@ Aplicação Full-Stack em **Node.js + Express** com frontend modular (ES Modules
 - **Motor de edição:** Monaco Editor (o mesmo motor do VS Code) no desktop, carregado via CDN com fallback automático para o editor leve próprio (`textarea` + backdrop sincronizado + minimapa em canvas) no celular, em telas pequenas ou se a CDN falhar. A escolha do motor fica em Configurações → **Motor do editor** (`auto`, `monaco` ou `light`). No editor leve, minimapa, números de linha, destaque de problemas e busca/substituição continuam disponíveis.
 - **Linguagem `redacao` no Monaco:** destaque para conectivos, repertórios, citações e números; diagnósticos em tempo real (sublinhados com linha e trecho); hover; ações de código com lâmpada; dobramento de parágrafos; outline de símbolos; autocomplete de conectivos e de repertórios dos pacotes instalados.
 - **Linter determinístico em tempo real** (`public/js/lint.js` + `public/js/structure.js`): estrutura em parágrafos (introdução, D1, D2, conclusão), tese, repertório, conectivos, repetições, informalidade, primeira pessoa, períodos longos, repertório de bolso, texto insuficiente/longo e sinais de conteúdo suspeito/injeção. Os diagnósticos estruturais aparecem como problemas C1–C5 no painel e no editor.
-- **Tutor ao vivo híbrido** (`public/js/coach.js` + `POST /api/tutor/coach`): a camada local determinística transforma cada diagnóstico em uma pergunta socrática, pista e microtarefa sem custo de IA; o coach com IA complementa após pausas na digitação e em erros graves. O tutor aparece no painel direito (tutor ao vivo), em um aviso proativo em pausas longas e no ghost hint acima do editor — sempre sem escrever a redação pelo aluno.
+- **Tutor ao vivo híbrido** (`public/js/coach.js` + `POST /api/tutor/coach`): a camada local determinística transforma cada diagnóstico em uma pergunta socrática, pista e microtarefa sem custo de IA; o coach com IA complementa após pausas na digitação e em erros graves. O tutor aparece no painel direito (em um único cartão “Tutor ao vivo” dentro da conversa), em um aviso proativo em pausas longas e nos diagnósticos do editor — sempre sem escrever a redação pelo aluno.
 - **Ações rápidas do tutor:** entender o erro principal, pedir apenas uma pista, revisar o parágrafo do cursor e testar a tese.
-- **Activity bar com visões de IDE:** Explorador, Pesquisar em todas as redações (com destaque de ocorrências), Estrutura (outline por parágrafo + checklist ENEM), Histórico de versões, Extensões (pacotes de repertório), Temas ENEM, Estatísticas, Perfil e Configurações.
+- **Sidebar única (cada informação em um único lugar):** a barra lateral esquerda mostra apenas **Redações** e **Tema** (oficial, inédito e personalizado). As demais visões continuam disponíveis como modais pela paleta de comandos, menus e atalhos: Pesquisar em todas as redações (destaque de ocorrências), Estrutura/outline (parágrafos + checklist ENEM), Histórico de versões, Extensões (pacotes de repertório), Estatísticas, Configurações, Perfil e Console.
 - **Histórico de versões (source control da redação):** cada `Ctrl+S`/salvamento manual cria um ponto de restauração; a lista permite comparar com o texto atual, ver o diff e restaurar (guardando o texto anterior antes de substituir).
 - **Split view e modo foco (zen):** `Ctrl+\` abre a comparação lado a lado (diff do Monaco ou diff unificado com números de linha) e escolhe a versão-base; `Ctrl+K Z` esconde barras e painéis para escrita focada; `Esc` sai do zen.
-- **Console adaptado:** painel **Console** com comandos como `ajuda`, `tema`, `estrutura`, `diagnostico`, `competencia C5`, `conectivos`, `repertorio`, `meta`, `tutor <pergunta>`, `versoes`, `extensoes`, `salvar`, `verificar`, `buscar <termo>`, `split`, `zen`, `limpar` e `sobre`, com histórico de comandos (↑/↓).
-- **Navegação e busca:** breadcrumbs com tema/etapa/parágrafo/linha, contagem de palavras e linhas, abas de redações, abertura rápida de arquivos (`Ctrl+P`), busca no editor (`Ctrl+F`/`Ctrl+H`) e substituição no editor leve.
-- **Painel inferior:** abas **Problemas / Console / Métricas / Saída**, com contadores e navegação para a linha do diagnóstico.
-- **Layout ajustável:** botões no topo para split, zen, explorador e tutor; painéis redimensionáveis arrastando as alças laterais (duplo clique restaura; setas com a alça focada; `Shift` = passo maior). Larguras persistidas no `localStorage`. Em telas ≤ 980 px os painéis funcionam como gavetas sobrepostas.
+- **Console adaptado:** modal **Console de comandos** (menu Ver, paleta ou comando) com comandos como `ajuda`, `tema`, `estrutura`, `diagnostico`, `competencia C5`, `conectivos`, `repertorio`, `meta`, `tutor <pergunta>`, `versoes`, `extensoes`, `salvar`, `verificar`, `buscar <termo>`, `split`, `zen`, `limpar` e `sobre`, com histórico de comandos (↑/↓).
+- **Navegação e busca:** abas de redações em um cabeçalho central de uma única linha (abas, etapa e **Verificar com tutor**); contagem de palavras/linhas, nota e estado do tutor na barra de status; abertura rápida de arquivos (`Ctrl+P`), busca no editor (`Ctrl+F`/`Ctrl+H`) e substituição no editor leve.
+- **Painel inferior recolhível:** abas **Problemas** e **Nota** (nota estimada + 5 competências), começa recolhido e abre com `Ctrl+J` ou pelos cliques na barra de status; contadores e navegação para a linha do diagnóstico. **Sublinhado preciso:** o editor sublinha apenas o trecho localizado do problema (nunca o parágrafo inteiro); diagnósticos sem trecho localizável aparecem no painel Problemas e no gutter.
+- **Layout ajustável:** botões no topo para split, zen, explorador e tutor; barra lateral, painel do tutor e painel inferior redimensionáveis arrastando as alças (duplo clique restaura; setas com a alça focada; `Shift` = passo maior), com dimensões persistidas no `localStorage`. Em telas ≤ 980 px os painéis funcionam como gavetas sobrepostas e o menu de comandos fica disponível no topo.
 - **Temas ENEM** oficiais (2023, 2024, 2025), tema inédito e tema personalizado; **etapas** completa, introdução, desenvolvimento ou conclusão. O tema “Tema livre ENEM” é apenas rascunho e não é tema verificável oficial.
 - **Nível do aluno** (iniciante, intermediário, avançado) adapta a linguagem do tutor; **nível de ajuda** no chat (1–4): 1) só perguntas; 2) perguntas + pistas; 3) explicação; 4) exemplo de outro texto — nunca reescrita da redação.
 - **Começar do zero:** aula socrática sobre estrutura, regras e primeiro passo da etapa escolhida.
@@ -53,7 +53,7 @@ Aplicação Full-Stack em **Node.js + Express** com frontend modular (ES Modules
 - **Estatísticas:** médias por competência, maior dificuldade, erros recorrentes e painel completo.
 - **Configurações:** provedor/modelo de IA, motor do editor, tutor local ao vivo, intervenções proativas, coach ao vivo com IA, autosave, minimapa, quebra de linhas, tamanho da fonte, textos motivadores (usados apenas para detectar cópia, nunca enviados ao Sheets), webhook e redefinição de dados locais.
 - **Perfil:** edição de nome/nível, exportação de dados (`.json`), exportação da redação (`.txt`) e logout.
-- **Login Google-only na interface:** a tela inicial exibe somente **Entrar com Google**, com aceite de termos/privacidade; o frontend valida a sessão real no servidor (`/api/auth/me`) ao carregar e o **Sair** chama `/api/auth/logout` para limpar o cookie de sessão.
+- **Login e cadastro na interface:** a tela inicial tem abas **Entrar** e **Criar conta**. No cadastro, o aluno informa nome de usuário, e-mail, senha forte e nível; o servidor envia um **código de 6 dígitos** para confirmar que o e-mail existe e é dele antes de liberar o acesso. Também há **Esqueci minha senha** (código por e-mail) e o botão **Entrar com Google**. O frontend valida a sessão real no servidor (`/api/auth/me`) ao carregar e o **Sair** chama `/api/auth/logout` para limpar o cookie de sessão.
 - **Extensões/pacotes de repertório:** instale pacotes por eixo para habilitar fontes no autocomplete do Monaco e nas sugestões/console do tutor.
 
 ---
@@ -129,9 +129,9 @@ O objetivo é impedir que a IA invente evidências, notas incoerentes ou notas z
 ## 4. Segurança e autenticação
 
 ### Contas e sessão
-- Cadastro exige **e-mail válido + verificação por código de 6 dígitos** (validade de 15 minutos, uso único).
+- Cadastro exige **nome de usuário, e-mail válido e senha forte** (mín. 8 caracteres, maiúscula, minúscula, número e símbolo) + **verificação por código de 6 dígitos** enviado ao e-mail (validade de 15 minutos, uso único). Em desenvolvimento sem provedor de e-mail, o código aparece na tela (`devCode`); em produção é obrigatório configurar Resend, Brevo ou SMTP.
 - Login aceita **usuário ou e-mail** (sem diferenciar maiúsculas/minúsculas); conta não verificada não entra e recebe o fluxo de confirmação/reenvio.
-- **Login social OAuth 2.0/OpenID Connect com Google**; contas são vinculadas por provedor + ID estável e por e-mail verificado do provedor (nunca vincula e-mail não verificado). A interface exibe somente o Google; o backend mantém suporte opcional a GitHub/Apple para uso futuro.
+- **Login social OAuth 2.0/OpenID Connect com Google**; contas são vinculadas por provedor + ID estável e por e-mail verificado do provedor (nunca vincula e-mail não verificado). A interface oferece o botão **Entrar com Google** ao lado do login/cadastro com usuário, e-mail e senha; o backend mantém suporte opcional a GitHub/Apple para uso futuro.
 - Recuperação de senha por código enviado ao e-mail cadastrado, também de uso único e 15 minutos.
 - Sessão em cookie **HttpOnly, SameSite=Lax, Secure em produção**, token HMAC assinado com `AUTH_SECRET`, expiração de 7 dias.
 - **Logout** (`POST /api/auth/logout`) limpa o cookie no servidor e no navegador; ao carregar, o frontend consulta `/api/auth/me` para restaurar a sessão real em vez de confiar apenas no `localStorage`.
@@ -219,7 +219,7 @@ Defina `AI_PROVIDER` no `.env`/Render ou escolha na interface (Configurações �
 | `APP_URL` | URL pública do app para montar o `redirect_uri` OAuth (no Render, usa `RENDER_EXTERNAL_URL` se ausente) | — |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Credenciais OAuth do Google | — |
 
-> O backend ainda reconhece `GITHUB_*` e `APPLE_*` como suporte opcional, mas a interface de login exibe somente o botão **Entrar com Google**.
+> O backend ainda reconhece `GITHUB_*` e `APPLE_*` como suporte opcional. Na interface, o aluno pode criar conta com usuário/e-mail/senha (com verificação por código) ou usar o botão **Entrar com Google**.
 
 ---
 
@@ -245,7 +245,7 @@ O cadastro e a recuperação de senha enviam códigos por e-mail. O sistema esco
 
 ## 9. Login com Google
 
-O login com Google usa OAuth 2.0/OpenID Connect implementado no próprio servidor (sem SDK externo): `state` assinado por HMAC (`AUTH_SECRET`), troca do código por token e leitura do perfil com e-mail verificado (`email_verified: true`). A interface de login exibe somente o botão **Entrar com Google**; o backend ainda mantém suporte opcional a GitHub/Apple para uso futuro.
+O login com Google usa OAuth 2.0/OpenID Connect implementado no próprio servidor (sem SDK externo): `state` assinado por HMAC (`AUTH_SECRET`), troca do código por token e leitura do perfil com e-mail verificado (`email_verified: true`). A interface oferece o botão **Entrar com Google** ao lado das abas **Entrar** e **Criar conta** (usuário/e-mail/senha com verificação por código); o backend ainda mantém suporte opcional a GitHub/Apple para uso futuro.
 
 | Provedor | Variáveis necessárias | Callback a cadastrar no Google Cloud |
 | --- | --- | --- |
@@ -342,7 +342,7 @@ Sem `SHEETS_WEBHOOK_URL`, o webhook é ignorado (`skipped`) e a avaliação cont
 | `POST` | `/api/auth/reset-password` | Redefine a senha com o código |
 | `POST` | `/api/auth/logout` | Encerra a sessão e limpa o cookie `tutor_session` |
 | `GET` | `/api/auth/me` | Usuário autenticado (requer sessão) |
-| `GET` | `/api/auth/providers` | Provedores OAuth configurados (sem segredos; a interface usa o Google) |
+| `GET` | `/api/auth/providers` | Provedores OAuth configurados (sem segredos; o Google é o botão social exibido na interface) |
 | `GET` | `/api/auth/oauth/:provider` | Inicia o login social (`google`; suporte opcional a `github`/`apple` no backend) redirecionando ao provedor |
 | `GET`/`POST` | `/api/auth/oauth/:provider/callback` | Callback OAuth: valida `state`, troca código, vincula/cria conta e define a sessão |
 | `GET` | `/api/knowledge/temas` | Temas (banco ou fallback da base local) |
@@ -372,7 +372,7 @@ Rate limits: `/api` global (120/min), `/api/tutor` (20/min), `/api/auth` (30/15 
 | `Ctrl+Shift+F` | Pesquisar em todas as redações |
 | `Ctrl+Shift+O` | Abrir estrutura/outline da redação |
 | `Ctrl+Shift+I` | Alternar painel do tutor/chat |
-| `Ctrl+J` | Recolher/expandir painel inferior (Problemas/Console/Métricas/Saída) |
+| `Ctrl+J` | Recolher/expandir painel inferior (Problemas/Nota) |
 | `Ctrl+N` | Nova redação |
 | `Ctrl+,` | Abrir configurações |
 | `Ctrl+S` | Criar ponto de restauração no histórico (e salvar estado local) |

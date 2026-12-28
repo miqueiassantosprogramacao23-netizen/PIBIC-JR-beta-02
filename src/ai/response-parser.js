@@ -63,11 +63,11 @@ export function parseCoachResponse(rawContent, fallback = {}) {
     headline:
       cleanText(parsed.headline, 100) ||
       cleanText(fallback.headline, 100) ||
-      'Vamos destravar este trecho',
+      'Vamos revisar este trecho',
     message:
       cleanText(parsed.message, 420) ||
       cleanText(fallback.message, 420) ||
-      'Encontrei um ponto que pode custar pontos. Vamos olhar juntos?',
+      'Não identifiquei um problema específico neste trecho. Vamos conferir juntos?',
     questions,
     hint: cleanText(parsed.hint, 320) ?? cleanText(fallback.hint, 320),
     task: cleanText(parsed.task, 220) ?? cleanText(fallback.task, 220),
@@ -126,20 +126,18 @@ export function parseDualTutorResponse(rawContent) {
       nivel_alerta: ['excelente', 'bom', 'atencao', 'critico'].includes(fb.nivel_alerta)
         ? fb.nivel_alerta
         : 'atencao',
-      elogio_pontual: String(fb.elogio_pontual || 'Bom esforço na elaboração das ideias.'),
+      elogio_pontual: String(fb.elogio_pontual || '').trim(),
       trecho_elogio:
         typeof fb.trecho_elogio === 'string' && fb.trecho_elogio.trim()
           ? fb.trecho_elogio.trim().slice(0, 240)
           : null,
-      diagnostico_resumido: String(
-        fb.diagnostico_resumido || 'Revise os critérios das 5 competências para fortalecer seu texto.'
-      ),
+      diagnostico_resumido: String(fb.diagnostico_resumido || '').trim(),
       perguntas_socraticas:
         Array.isArray(fb.perguntas_socraticas) && fb.perguntas_socraticas.length > 0
-          ? fb.perguntas_socraticas.slice(0, 4).map(String)
-          : ['Qual é a tese central que você quer defender e quais são os dois argumentos principais?'],
+          ? fb.perguntas_socraticas.slice(0, 4).map((question) => String(question || '').trim()).filter(Boolean)
+          : [],
       foco_prioritario: String(fb.foco_prioritario || 'GERAL').toUpperCase(),
-      proximo_passo: String(fb.proximo_passo || 'Ajuste o trecho apontado e reenvie para nova análise.')
+      proximo_passo: String(fb.proximo_passo || '').trim()
     },
     metricas_sistema: {
       nota_c1,

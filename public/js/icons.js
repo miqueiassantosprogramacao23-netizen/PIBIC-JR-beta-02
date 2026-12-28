@@ -37,6 +37,7 @@ export const icons = {
   dot: svg('<circle cx="12" cy="12" r="4" fill="currentColor" stroke="none"/>'),
   lightning: svg('<path d="M13 2L4 14h6l-1 8 9-12h-6z"/>'),
   menu: svg('<path d="M4 6h16M4 12h16M4 18h16"/>'),
+  more: svg('<circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none"/>'),
   arrowRight: svg('<path d="M5 12h14"/><path d="M13 6l6 6-6 6"/>'),
   bookOpen: svg('<path d="M12 6c-2-1.6-4.5-2-7-2v14c2.5 0 5 .4 7 2 2-1.6 4.5-2 7-2V4c-2.5 0-5 .4-7 2z"/><path d="M12 6v14"/>'),
   outline: svg('<path d="M4 6h3M4 12h3M4 18h3"/><path d="M10 6h10M10 12h8M10 18h10"/>'),

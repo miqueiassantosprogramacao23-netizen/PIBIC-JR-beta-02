@@ -2,7 +2,7 @@ import { icons } from './icons.js';
 import { api } from './api.js';
 import { escapeHtml, escapeAttr, debounce, formatTime, formatDate } from './dom.js';
 import { createEssayEditor } from './editor.js';
-import { analyzeStructure, structureChecklist, roleLabel } from './structure.js';
+import { analyzeStructure, structureChecklist, isIntroductionOnly, roleLabel } from './structure.js';
 import { buildLocalCoach, coachToText, coachForProblem, pickFocusProblem } from './coach.js';
 import { diffLines, diffStats, unifiedDiffText } from './diff.js';
 import { runTerminalCommand } from './terminal.js';
@@ -245,8 +245,10 @@ function normalizeState() {
   }
   if (typeof state.ui.chatOpen !== 'boolean') state.ui.chatOpen = true;
   if (typeof state.ui.sidebarCollapsed !== 'boolean') state.ui.sidebarCollapsed = false;
-  if (!Number.isFinite(Number(state.ui.sidebarWidth))) state.ui.sidebarWidth = 286;
-  if (!Number.isFinite(Number(state.ui.chatWidth))) state.ui.chatWidth = 372;
+  if (!Number.isFinite(Number(state.ui.sidebarWidth))) state.ui.sidebarWidth = 260;
+  if (!Number.isFinite(Number(state.ui.chatWidth))) state.ui.chatWidth = 340;
+  if (!Number.isFinite(Number(state.ui.panelHeight))) state.ui.panelHeight = 190;
+  if (typeof state.ui.panelCollapsed !== 'boolean') state.ui.panelCollapsed = true;
   if (!state.ui.view) state.ui.view = 'explorer';
   if (!state.ui.splitOpen) state.ui.splitOpen = false;
   if (!Array.isArray(state.openEssayIds)) state.openEssayIds = [];
@@ -262,16 +264,12 @@ function normalizeState() {
 }
 
 const LAYOUT_LIMITS = {
-  sidebar: { min: 200, max: 560, default: 286 },
-  chat: { min: 280, max: 640, default: 372 },
+  sidebar: { min: 200, max: 560, default: 260 },
+  chat: { min: 280, max: 640, default: 340 },
   minEditor: 320
 };
 
-function activitybarWidth() {
-  const bar = $('activitybar');
-  const width = bar?.getBoundingClientRect().width;
-  return Number.isFinite(width) && width > 0 ? width : 48;
-}
+const PANEL_LIMITS = { min: 120, max: 520, default: 190, minEditorHeight: 180 };
 
 function clampPanelWidth(kind, value) {
   const limits = LAYOUT_LIMITS[kind];
@@ -286,7 +284,7 @@ function clampPanelWidth(kind, value) {
       : !state.ui.sidebarCollapsed
         ? Number(state.ui.sidebarWidth) || LAYOUT_LIMITS.sidebar.default
         : 0;
-  const available = workbench.clientWidth - activitybarWidth() - other - LAYOUT_LIMITS.minEditor;
+  const available = workbench.clientWidth - other - LAYOUT_LIMITS.minEditor;
   const max = Math.max(limits.min, Math.min(limits.max, available));
   return Math.max(limits.min, Math.min(max, Math.round(fallback)));
 }
@@ -355,39 +353,20 @@ function applyUiState() {
     Boolean(state.ui.sidebarCollapsed) && window.innerWidth > 980
   );
   workbench.classList.remove('mobile-sidebar');
-  document.querySelectorAll('.sidebar-view').forEach((section) => {
-    section.classList.toggle('hidden', section.dataset.view !== state.ui.view);
+  document.querySelectorAll('#sidebar .sidebar-view').forEach((section) => {
+    section.classList.toggle('hidden', section.dataset.view !== 'explorer');
   });
-  document.querySelectorAll('.activity-btn[data-view]').forEach((button) => {
-    button.classList.toggle('active', button.dataset.view === state.ui.view);
-  });
+  const panel = $('bottomPanel');
+  if (panel) panel.classList.toggle('collapsed', state.ui.panelCollapsed !== false);
   applyLayoutWidths();
+  applyPanelHeight();
   updateLayoutButtons();
+  syncPanelChrome();
 }
 
 function addOutput(text, kind = 'info') {
   outputLog.push({ at: new Date().toISOString(), text: String(text), kind });
   if (outputLog.length > 120) outputLog = outputLog.slice(-120);
-  renderOutput();
-}
-
-function renderOutput() {
-  const el = $('outputLog');
-  if (!el) return;
-  if (outputLog.length === 0) {
-    el.innerHTML = '<div class="empty-state">A saída do tutor e os eventos do estúdio aparecem aqui.</div>';
-    return;
-  }
-  el.innerHTML = outputLog
-    .slice(-80)
-    .map(
-      (entry) =>
-        `<div class="log-line ${escapeAttr(entry.kind)}"><span class="log-time">${escapeHtml(
-          formatTime(entry.at)
-        )}</span><span class="log-text">${escapeHtml(entry.text)}</span></div>`
-    )
-    .join('');
-  el.scrollTop = el.scrollHeight;
 }
 
 function richText(content) {
@@ -426,7 +405,7 @@ function scoreClass(total) {
 /* Modais                                                              */
 /* ------------------------------------------------------------------ */
 
-function openModal({ title = '', body = '', footer = '', wide = false, onMount = null }) {
+function openModal({ title = '', body = '', footer = '', wide = false, onMount = null, onClose = null }) {
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay';
   overlay.innerHTML = `<div class="modal ${wide ? 'wide' : ''}" role="dialog" aria-modal="true">
@@ -441,7 +420,14 @@ function openModal({ title = '', body = '', footer = '', wide = false, onMount =
   const root = $('modalRoot');
   root.appendChild(overlay);
 
-  const close = () => overlay.remove();
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    overlay.remove();
+    onClose?.();
+  };
+  overlay._close = close;
   overlay.addEventListener('click', (event) => {
     if (event.target === overlay) close();
   });
@@ -515,8 +501,19 @@ function initWelcome() {
     window.history.replaceState(null, '', window.location.pathname);
   }
 
+  let authMode = 'login';
+  let authBusy = false;
+  const welcomeForm = $('welcomeForm');
+  const verifyEmailBox = $('verifyEmailBox');
+  const recoveryBox = $('recoveryBox');
+  const tabLogin = $('authTabLogin');
+  const tabRegister = $('authTabRegister');
+  const registerFields = $('registerFields');
   const consentCheckbox = $('welcomeConsent');
+  const submitBtn = $('welcomeSubmitBtn');
+  const submitLabel = $('welcomeSubmitLabel');
   const errorEl = $('welcomeError');
+
   const setWelcomeError = (message) => {
     if (!errorEl) return;
     errorEl.textContent = message;
@@ -525,10 +522,60 @@ function initWelcome() {
   const clearWelcomeError = () => {
     errorEl?.classList.add('hidden');
   };
+  const syncSubmitDisabled = () => {
+    if (!submitBtn) return;
+    submitBtn.disabled = authBusy || !consentCheckbox?.checked;
+  };
+  const showPanel = (panel) => {
+    welcomeForm?.classList.toggle('hidden', panel !== 'form');
+    verifyEmailBox?.classList.toggle('hidden', panel !== 'verify');
+    recoveryBox?.classList.toggle('hidden', panel !== 'recovery');
+  };
+
+  const setAuthMode = (mode) => {
+    authMode = mode === 'register' ? 'register' : 'login';
+    const registering = authMode === 'register';
+    clearWelcomeError();
+    if (tabLogin && tabRegister) {
+      tabLogin.className = registering ? 'btn btn-ghost' : 'btn btn-primary';
+      tabRegister.className = registering ? 'btn btn-primary' : 'btn btn-ghost';
+      tabLogin.setAttribute('aria-selected', String(!registering));
+      tabRegister.setAttribute('aria-selected', String(registering));
+    }
+    registerFields?.classList.toggle('hidden', !registering);
+    const usernameInput = $('welcomeUsername');
+    if (usernameInput) {
+      usernameInput.placeholder = registering ? 'Ex.: ana-2026' : 'Ex.: ana-2026 ou ana@exemplo.com';
+    }
+    const passwordInput = $('welcomePassword');
+    if (passwordInput) {
+      passwordInput.autocomplete = registering ? 'new-password' : 'current-password';
+    }
+    const title = $('welcomeAuthTitle');
+    const subtitle = $('welcomeAuthSubtitle');
+    const hint = $('passwordHint');
+    if (registering) {
+      if (title) title.textContent = 'Criar conta';
+      if (subtitle) subtitle.textContent = 'Cadastre usuário, e-mail e senha. Enviaremos um código de 6 dígitos para verificar se o e-mail existe e é seu.';
+      if (hint) hint.textContent = 'A senha precisa ter no mínimo 8 caracteres, com maiúscula, minúscula, número e símbolo (ex.: Senha1!).';
+      if (submitLabel) submitLabel.textContent = 'Criar conta e enviar código';
+    } else {
+      if (title) title.textContent = 'Entrar na sua conta';
+      if (subtitle) subtitle.textContent = 'Use seu usuário ou e-mail e senha, ou entre com o Google.';
+      if (hint) hint.textContent = 'Esqueceu a senha? Use o link “Esqueci minha senha” abaixo.';
+      if (submitLabel) submitLabel.textContent = 'Entrar no estúdio';
+    }
+  };
+
+  tabLogin?.addEventListener('click', () => setAuthMode('login'));
+  tabRegister?.addEventListener('click', () => setAuthMode('register'));
+  setAuthMode('login');
 
   consentCheckbox?.addEventListener('change', () => {
     if (consentCheckbox.checked) clearWelcomeError();
+    syncSubmitDisabled();
   });
+  syncSubmitDisabled();
 
   const oauthButtons = Array.from(document.querySelectorAll('[data-oauth]'));
   let oauthStatus = {};
@@ -565,13 +612,305 @@ function initWelcome() {
     });
   }
 
-  $('welcomeForm')?.addEventListener('submit', (event) => {
+  // ----- Verificação de e-mail (código de 6 dígitos) -----
+  let pendingVerifyEmail = '';
+  let resendTimer = null;
+  const verifyError = $('verifyError');
+  const verifyInfo = $('verifyInfo');
+  const resendBtn = $('resendCodeBtn');
+  const setVerifyError = (message) => {
+    if (!verifyError) return;
+    verifyError.textContent = message;
+    verifyError.classList.remove('hidden');
+  };
+  const clearVerifyMessages = () => {
+    verifyError?.classList.add('hidden');
+    verifyInfo?.classList.add('hidden');
+  };
+  const resetResendButton = () => {
+    clearInterval(resendTimer);
+    resendTimer = null;
+    if (!resendBtn) return;
+    resendBtn.disabled = false;
+    resendBtn.textContent = 'Reenviar';
+  };
+  const startResendCooldown = (seconds = 60) => {
+    clearInterval(resendTimer);
+    if (!resendBtn) return;
+    let left = Math.max(1, Math.ceil(seconds));
+    resendBtn.disabled = true;
+    resendBtn.textContent = `Reenviar (${left}s)`;
+    resendTimer = window.setInterval(() => {
+      left -= 1;
+      if (left <= 0) {
+        clearInterval(resendTimer);
+        resendTimer = null;
+        resendBtn.disabled = false;
+        resendBtn.textContent = 'Reenviar';
+      } else {
+        resendBtn.textContent = `Reenviar (${left}s)`;
+      }
+    }, 1000);
+  };
+  const showVerifyBox = (email, devCode, { emailSent = true, intro } = {}) => {
+    pendingVerifyEmail = email;
+    showPanel('verify');
+    const target = $('verifyEmailTarget');
+    if (target) target.textContent = email;
+    const introEl = $('verifyIntro');
+    if (introEl) {
+      introEl.textContent =
+        intro ||
+        (emailSent
+          ? 'Enviamos um código de 6 dígitos para confirmar que este e-mail existe e é seu. Confira também a caixa de spam.'
+          : 'Digite o código de 6 dígitos enviado ao seu e-mail ou clique em Reenviar.');
+    }
+    clearVerifyMessages();
+    if (devCode && verifyInfo) {
+      verifyInfo.textContent = `Modo desenvolvimento (sem envio de e-mail): seu código de verificação é ${devCode}.`;
+      verifyInfo.classList.remove('hidden');
+    }
+    const codeInput = $('verifyCodeInput');
+    if (codeInput) codeInput.value = '';
+    if (emailSent) startResendCooldown(60);
+    else resetResendButton();
+    codeInput?.focus();
+  };
+
+  $('verifyCodeBtn')?.addEventListener('click', async () => {
+    const code = String($('verifyCodeInput')?.value || '').trim();
+    const btn = $('verifyCodeBtn');
+    if (!/^\d{6}$/.test(code)) {
+      setVerifyError('Digite o código de 6 dígitos enviado por e-mail.');
+      return;
+    }
+    if (!pendingVerifyEmail) {
+      setVerifyError('Volte e informe o e-mail novamente.');
+      return;
+    }
+    clearVerifyMessages();
+    if (btn) btn.disabled = true;
+    try {
+      const data = await api.verifyEmail({ email: pendingVerifyEmail, code });
+      state.profile = profileFromUser(data.user);
+      persist();
+      clearInterval(resendTimer);
+      resendTimer = null;
+      await enterApp();
+    } catch (err) {
+      setVerifyError(err.message || 'Código inválido ou expirado.');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
+  $('resendCodeBtn')?.addEventListener('click', async () => {
+    if (!pendingVerifyEmail) return;
+    const btn = $('resendCodeBtn');
+    clearVerifyMessages();
+    if (btn) btn.disabled = true;
+    try {
+      const res = await api.resendVerification({ email: pendingVerifyEmail });
+      if (verifyInfo) {
+        verifyInfo.textContent = res.devCode
+          ? `Modo desenvolvimento (sem envio de e-mail): novo código ${res.devCode}.`
+          : res.message || 'Se o e-mail estiver cadastrado e ainda não verificado, enviamos um novo código.';
+        verifyInfo.classList.remove('hidden');
+      }
+      startResendCooldown(60);
+    } catch (err) {
+      setVerifyError(err.message || 'Não foi possível reenviar o código.');
+      if (err.data?.retryAfterSeconds) startResendCooldown(err.data.retryAfterSeconds);
+      else resetResendButton();
+    }
+  });
+
+  $('verifyCodeInput')?.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      $('verifyCodeBtn')?.click();
+    }
+  });
+
+  $('verifyBackBtn')?.addEventListener('click', () => {
+    resetResendButton();
+    clearVerifyMessages();
+    showPanel('form');
+    setAuthMode('login');
+    $('welcomeUsername')?.focus();
+  });
+
+  // ----- Recuperação de senha -----
+  const recoveryMsg = $('recoveryMsg');
+  const recoveryError = $('recoveryError');
+  const setRecoveryError = (message) => {
+    if (!recoveryError) return;
+    recoveryError.textContent = message;
+    recoveryError.classList.remove('hidden');
+  };
+  const clearRecoveryMessages = () => {
+    recoveryError?.classList.add('hidden');
+    recoveryMsg?.classList.add('hidden');
+  };
+  $('openRecoveryBtn')?.addEventListener('click', (event) => {
     event.preventDefault();
+    clearRecoveryMessages();
+    const emailInput = $('recoveryEmailInput');
+    if (emailInput && !emailInput.value) {
+      const typed = $('welcomeEmail')?.value || $('welcomeUsername')?.value || '';
+      if (typed.includes('@')) emailInput.value = typed.trim();
+    }
+    $('recoveryResetFields')?.classList.add('hidden');
+    showPanel('recovery');
+    $('recoveryEmailInput')?.focus();
+  });
+  $('recoveryEmailInput')?.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      $('sendRecoveryBtn')?.click();
+    }
+  });
+  for (const id of ['recoveryCodeInput', 'recoveryNewPassInput']) {
+    $(id)?.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        $('confirmRecoveryBtn')?.click();
+      }
+    });
+  }
+  $('backToLoginBtn')?.addEventListener('click', () => {
+    clearRecoveryMessages();
+    showPanel('form');
+    setAuthMode('login');
+  });
+  $('sendRecoveryBtn')?.addEventListener('click', async () => {
+    const email = String($('recoveryEmailInput')?.value || '').trim();
+    const btn = $('sendRecoveryBtn');
+    clearRecoveryMessages();
+    if (!isValidEmailAddress(email)) {
+      setRecoveryError('Informe um endereço de e-mail válido.');
+      return;
+    }
+    if (btn) btn.disabled = true;
+    try {
+      const res = await api.forgotPassword({ email });
+      $('recoveryResetFields')?.classList.remove('hidden');
+      if (recoveryMsg) {
+        recoveryMsg.textContent = res.devCode
+          ? `Modo desenvolvimento (sem envio de e-mail): código de recuperação ${res.devCode}.`
+          : res.message || 'Se o e-mail estiver cadastrado, enviaremos um código de recuperação. Confira também o spam.';
+        recoveryMsg.classList.remove('hidden');
+      }
+    } catch (err) {
+      setRecoveryError(err.message || 'Não foi possível enviar o código de recuperação.');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+  $('confirmRecoveryBtn')?.addEventListener('click', async () => {
+    const email = String($('recoveryEmailInput')?.value || '').trim();
+    const code = String($('recoveryCodeInput')?.value || '').trim();
+    const newPassword = String($('recoveryNewPassInput')?.value || '');
+    const btn = $('confirmRecoveryBtn');
+    clearRecoveryMessages();
+    if (!isValidEmailAddress(email)) {
+      setRecoveryError('Informe um endereço de e-mail válido.');
+      return;
+    }
+    if (!/^\d{6}$/.test(code)) {
+      setRecoveryError('Digite o código de 6 dígitos enviado por e-mail.');
+      return;
+    }
+    const passwordIssue = passwordStrengthIssue(newPassword);
+    if (passwordIssue) {
+      setRecoveryError(passwordIssue);
+      return;
+    }
+    if (btn) btn.disabled = true;
+    try {
+      await api.resetPassword({ email, code, newPassword });
+      if (recoveryMsg) {
+        recoveryMsg.textContent = 'Senha redefinida com sucesso! Volte ao login e entre com a nova senha.';
+        recoveryMsg.classList.remove('hidden');
+      }
+      const codeInput = $('recoveryCodeInput');
+      const passInput = $('recoveryNewPassInput');
+      if (codeInput) codeInput.value = '';
+      if (passInput) passInput.value = '';
+      const usernameInput = $('welcomeUsername');
+      if (usernameInput && !usernameInput.value) usernameInput.value = email;
+    } catch (err) {
+      setRecoveryError(err.message || 'Código inválido ou expirado.');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
+  // ----- Login e cadastro -----
+  welcomeForm?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    clearWelcomeError();
+    const username = String($('welcomeUsername')?.value || '').trim();
+    const email = String($('welcomeEmail')?.value || '').trim().toLowerCase();
+    const password = String($('welcomePassword')?.value || '');
+    const displayName = String($('welcomeName')?.value || '').trim() || username;
+    const level = document.querySelector('input[name="welcomeLevel"]:checked')?.value || 'iniciante';
+
     if (!consentCheckbox?.checked) {
       setWelcomeError('Você precisa aceitar os termos e a Política de Privacidade.');
       return;
     }
-    setWelcomeError('Entre com sua conta Google pelo botão acima.');
+    if (authMode === 'register') {
+      if (username.length < 3 || !/^[a-z0-9._-]+$/i.test(username)) {
+        setWelcomeError('Nome de usuário deve ter pelo menos 3 caracteres (letras, números, ".", "_" ou "-").');
+        return;
+      }
+      if (!isValidEmailAddress(email)) {
+        setWelcomeError('Informe um endereço de e-mail válido para receber o código de verificação.');
+        return;
+      }
+      const passwordIssue = passwordStrengthIssue(password);
+      if (passwordIssue) {
+        setWelcomeError(passwordIssue);
+        return;
+      }
+    } else if (!username || !password) {
+      setWelcomeError('Informe seu usuário ou e-mail e sua senha.');
+      return;
+    }
+
+    authBusy = true;
+    syncSubmitDisabled();
+    try {
+      if (authMode === 'register') {
+        const data = await api.register({ username, email, password, displayName, level });
+        if (data.requiresVerification) {
+          const intro = data.emailSent
+            ? undefined
+            : data.devCode
+              ? 'Conta criada. Como o envio de e-mail não está configurado neste ambiente, confirme o e-mail com o código exibido abaixo.'
+              : 'Conta criada. Digite o código de 6 dígitos enviado ao seu e-mail ou clique em Reenviar.';
+          showVerifyBox(data.email || email, data.devCode, { emailSent: Boolean(data.emailSent), intro });
+          return;
+        }
+      }
+      const data = await api.login({ username, password });
+      state.profile = profileFromUser(data.user, level);
+      persist();
+      await enterApp();
+    } catch (err) {
+      if (err.data?.code === 'EMAIL_NOT_VERIFIED' && err.data?.email) {
+        showVerifyBox(err.data.email, null, {
+          emailSent: false,
+          intro: 'Sua conta ainda não foi verificada. Digite o código de 6 dígitos enviado ao seu e-mail ou clique em Reenviar.'
+        });
+        return;
+      }
+      setWelcomeError(err.message || 'Falha na autenticação. Tente novamente.');
+    } finally {
+      authBusy = false;
+      syncSubmitDisabled();
+    }
   });
 
   $('openPrivacyBtn')?.addEventListener('click', (event) => {
@@ -607,12 +946,27 @@ function initWelcome() {
     for (const btn of oauthButtons) btn.disabled = false;
     $('welcomeScreen')?.classList.remove('hidden');
     $('appShell')?.classList.add('hidden');
+    syncSubmitDisabled();
     if (oauthError) {
       setWelcomeError(oauthErrorMessage(oauthError, oauthProviderParam));
     } else if (oauthSuccess) {
       setWelcomeError('Login social concluído, mas não foi possível recuperar sua sessão. Entre novamente.');
     }
   })();
+}
+
+function isValidEmailAddress(email) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(email || '').trim().toLowerCase());
+}
+
+function passwordStrengthIssue(password) {
+  const pass = String(password || '');
+  if (pass.length < 8) return 'A senha deve ter pelo menos 8 caracteres.';
+  if (!/[A-Z]/.test(pass)) return 'A senha deve conter pelo menos 1 letra maiúscula.';
+  if (!/[a-z]/.test(pass)) return 'A senha deve conter pelo menos 1 letra minúscula.';
+  if (!/[0-9]/.test(pass)) return 'A senha deve conter pelo menos 1 número.';
+  if (!/[^A-Za-z0-9]/.test(pass)) return 'A senha deve conter pelo menos 1 caractere especial (ex.: !@#$%).';
+  return '';
 }
 
 function updateEditorVisibility() {
@@ -671,17 +1025,11 @@ async function setupEditor({ announce = false } = {}) {
     refreshProblems();
     renderStatus();
     const engineLabel = editor.engine === 'monaco' ? 'Monaco (motor do VS Code)' : 'editor leve';
-    const statusEngine = $('statusEngine');
-    if (statusEngine) statusEngine.textContent = editor.engine === 'monaco' ? 'Monaco' : 'Editor leve';
     addOutput(`Motor do editor: ${engineLabel}${pref === 'auto' ? ' (escolha automática)' : ''}.`, 'success');
     if (announce) toast(`Editor recarregado: ${engineLabel}.`, 'success');
     updateEditorVisibility();
   } catch (error) {
     addOutput(`Falha ao iniciar o editor: ${error.message}`, 'error');
-    if (!editor) {
-      const statusEngine = $('statusEngine');
-      if (statusEngine) statusEngine.textContent = 'Editor';
-    }
   } finally {
     editorLoading = false;
     if (pendingEditorSetup) {
@@ -711,8 +1059,6 @@ async function enterApp() {
   updateStatusOnline();
 
   if (!editor) {
-    const statusEngine = $('statusEngine');
-    if (statusEngine) statusEngine.textContent = 'Carregando editor…';
     await setupEditor();
   }
 
@@ -736,10 +1082,11 @@ function renderProfile() {
     .slice(0, 2)
     .toUpperCase();
   const analyzed = state.essays.filter((e) => e.lastAnalysis);
-  const best = analyzed.reduce(
-    (max, e) => Math.max(max, e.lastAnalysis?.metricas_sistema?.nota_total || 0),
-    0
-  );
+  const completeScores = analyzed
+    .map((e) => e.lastAnalysis?.metricas_sistema)
+    .filter((m) => m && m.nota_total != null && Number.isFinite(Number(m.nota_total)))
+    .map((m) => Number(m.nota_total));
+  const best = completeScores.length ? Math.max(...completeScores) : null;
 
   el.innerHTML = `<div class="profile-avatar">${escapeHtml(initials)}</div>
     <div>
@@ -750,11 +1097,9 @@ function renderProfile() {
     </div>
     <div class="profile-stats">
       ${state.essays.length} arquivo(s) de redação<br>
-      ${analyzed.length} verificação(ões) · melhor nota ${best || '—'}/1000
+      ${analyzed.length} verificação(ões) · melhor nota ${best != null ? `${best}/1000` : '—'}
     </div>`;
 
-  $('titlebarLevel').textContent = levelShort(profile.level);
-  $('statusLevel').textContent = levelLabel(profile.level);
 }
 
 /* ------------------------------------------------------------------ */
@@ -778,7 +1123,6 @@ async function refreshThemes() {
     addOutput(`Não foi possível carregar os temas: ${error.message}`, 'warn');
   }
   renderThemeList();
-  populateThemeSelect();
 }
 
 async function refreshHealth() {
@@ -819,26 +1163,24 @@ function updateStatusOnline() {
       el.textContent = '● Tutor…';
       el.style.color = '#d7f5df';
     } else if (online) {
-      el.textContent = '● Tutor ON';
+      el.textContent = '● Tutor online';
       el.style.color = '#d7f5df';
     } else {
-      el.textContent = '● Tutor OFF';
+      el.textContent = '● Tutor offline';
       el.style.color = '#ffd0c8';
     }
   }
-  const providerPill = $('titlebarProvider');
-  if (providerPill) {
-    providerPill.textContent = providerLabel(state.settings.provider);
-    providerPill.classList.toggle('offline', online === false);
-  }
-  const statusProvider = $('statusProvider');
-  if (statusProvider) statusProvider.textContent = providerLabel(state.settings.provider);
 }
 
 function renderThemeList() {
   const el = $('themeList');
   if (!el) return;
   const essay = activeEssay();
+  const current = $('currentThemeLabel');
+  if (current) {
+    current.textContent = essay ? `Atual: ${essay.theme}` : 'Nenhuma redação ativa';
+    current.title = essay?.theme || '';
+  }
   el.innerHTML = themes
     .map((theme) => {
       const active =
@@ -856,32 +1198,6 @@ function renderThemeList() {
         </button>`;
     })
     .join('');
-}
-
-function populateThemeSelect() {
-  const select = $('themeSelect');
-  if (!select) return;
-
-  const current = activeEssay();
-  const extra = [];
-  if (current?.theme && !themes.some((t) => t.titulo === current.theme)) {
-    extra.push({ id: '', titulo: current.theme, ano_referencia: null, custom: true });
-  }
-
-  const options = [
-    '<option value="__free" data-title="Tema livre ENEM">Tema livre ENEM</option>',
-    ...themes.map(
-      (t) =>
-        `<option value="${escapeAttr(t.id ?? '')}" data-title="${escapeAttr(t.titulo)}">${
-          t.ano_referencia ? `${t.ano_referencia} · ` : ''
-        }${escapeHtml(shortTheme(t.titulo, 62))}</option>`
-    ),
-    ...extra.map(
-      (t) => `<option value="__current" data-title="${escapeAttr(t.titulo)}">Personalizado · ${escapeHtml(shortTheme(t.titulo, 50))}</option>`
-    )
-  ];
-  select.innerHTML = options.join('');
-  syncToolbar();
 }
 
 function applySettings() {
@@ -939,23 +1255,20 @@ function syncSettingsForm() {
 function renderAll() {
   renderFileTree();
   renderTabs();
-  populateThemeSelect();
   renderToolbar();
-  renderDocMeta();
   renderThemeList();
   renderChat();
   refreshProblems();
   renderMetrics();
   renderStatus();
-  renderBreadcrumbs();
   renderOutline();
   renderVersions();
   renderExtensions();
   renderTutorLive();
   renderSplit();
   renderTerminal();
-  if (state.ui.view === 'stats') renderStats();
-  if (state.ui.view === 'search') renderSearchResults();
+  if (activeViewModal?.view === 'stats') renderStats();
+  if (activeViewModal?.view === 'search') renderSearchResults();
 }
 
 function renderFileTree() {
@@ -1010,19 +1323,12 @@ function renderTabs() {
 function renderToolbar() {
   syncToolbar();
   const essay = activeEssay();
-  const stats = $('docStats');
-  if (stats) {
-    const words = essay ? countWords(essay.text) : 0;
-    const lines = essay ? estimateLines(essay.text) : 0;
-    stats.textContent = `${words} palavras • ~${lines} linhas`;
-  }
-  $('verifyBtn').disabled = !essay || busy.verify;
-  if ($('startFromZeroBtn')) $('startFromZeroBtn').disabled = busy.chat;
+  const verifyBtn = $('verifyBtn');
+  if (verifyBtn) verifyBtn.disabled = !essay || busy.verify;
 }
 
 function syncToolbar() {
   const essay = activeEssay();
-  const themeSelect = $('themeSelect');
   const stageSelect = $('stageSelect');
 
   if (stageSelect && stageSelect.options.length === 0) {
@@ -1031,47 +1337,6 @@ function syncToolbar() {
     ).join('');
   }
   if (stageSelect) stageSelect.value = essay?.stage || 'completa';
-
-  if (themeSelect) {
-    if (!essay) {
-      themeSelect.value = '__free';
-    } else if (essay.themeId && themeSelect.querySelector(`option[value="${essay.themeId}"]`)) {
-      themeSelect.value = String(essay.themeId);
-    } else if (themeSelect.querySelector('option[value="__current"]')) {
-      themeSelect.value = '__current';
-    } else if (themes.some((t) => t.titulo === essay.theme)) {
-      const match = themes.find((t) => t.titulo === essay.theme);
-      themeSelect.value = String(match.id ?? '');
-    } else {
-      themeSelect.value = '__free';
-    }
-  }
-
-  const badge = $('docContextBadge');
-  if (badge) {
-    badge.textContent = essay
-      ? `${shortTheme(essay.theme || 'Tema livre ENEM', 42)} • ${stageShort(essay.stage || 'completa')}`
-      : 'Sem redação ativa';
-  }
-}
-
-function renderDocMeta() {
-  const el = $('docMeta');
-  if (!el) return;
-  const essay = activeEssay();
-  if (!essay) {
-    el.innerHTML = '<span class="muted">Nenhum documento aberto.</span>';
-    return;
-  }
-  const total = essay.lastAnalysis?.metricas_sistema?.nota_total;
-  const risk = essay.lastAnalysis?.metricas_sistema?.risco_nota_zero;
-  el.innerHTML = `<div><strong>Tema:</strong> ${escapeHtml(essay.theme)}</div>
-    <div><strong>Etapa:</strong> ${escapeHtml(stageLabel(essay.stage))}</div>
-    <div><strong>Linhas estimadas:</strong> ~${estimateLines(essay.text)} / 30</div>
-    <div><strong>Última nota:</strong> ${total ?? '—'}${total !== undefined ? '/1000' : ''}</div>
-    <div><strong>Atualizado:</strong> ${escapeHtml(formatDate(essay.updatedAt))}</div>
-    ${risk ? '<div style="color:#f48771"><strong>Risco de nota zero</strong></div>' : ''}
-    ${essay.sessionId ? `<div class="muted">Sessão ${escapeHtml(essay.sessionId.slice(0, 8))}…</div>` : ''}`;
 }
 
 function createNewEssay(options = {}) {
@@ -1152,7 +1417,6 @@ function syncEditor() {
   if (minimapEl() && editor?.engine === 'monaco') minimapEl().classList.add('hidden');
 
   if (!editor) {
-    renderBreadcrumbs();
     renderTutorLive();
     if (splitOpen) scheduleSplitRender();
     return;
@@ -1160,7 +1424,6 @@ function syncEditor() {
   editor.setValue(hasEssay ? essay.text : '', { cursorAtEnd: true });
   if (hasEssay) editor.updateCursor?.();
   updateEditorVisibility();
-  renderBreadcrumbs();
   renderTutorLive();
   if (splitOpen) scheduleSplitRender();
   window.setTimeout(() => editor?.layout?.(), 30);
@@ -1186,7 +1449,6 @@ function handleEditorChange(value) {
   }
   renderToolbar();
   refreshProblems();
-  renderDocMeta();
   scheduleCoachAi();
   scheduleProactiveNudge();
   scheduleSplitRender();
@@ -1194,10 +1456,10 @@ function handleEditorChange(value) {
 
 function handleCursor(cursor) {
   lastCursor = cursor;
-  $('statusCursor').textContent = `Ln ${cursor.line}, Col ${cursor.col}`;
-  $('statusWords').textContent = `${cursor.words} palavras`;
-  $('statusLines').textContent = `~${cursor.lines} linhas`;
-  renderBreadcrumbs();
+  const wordsEl = $('statusWords');
+  if (wordsEl) wordsEl.textContent = `${cursor.words} palavra${cursor.words === 1 ? '' : 's'}`;
+  const linesEl = $('statusLines');
+  if (linesEl) linesEl.textContent = `~${cursor.lines} linha${cursor.lines === 1 ? '' : 's'}`;
 }
 
 function focusLine(line) {
@@ -1209,22 +1471,41 @@ function focusLine(line) {
 /* Problemas e dicas                                                   */
 /* ------------------------------------------------------------------ */
 
+function cleanProblemTrecho(text, trecho) {
+  const clean = String(trecho || '').trim();
+  if (!clean) return null;
+  const source = String(text || '');
+  const index = source.indexOf(clean);
+  if (index < 0) return clean;
+  const after = source[index + clean.length] || '';
+  // Citações longas podem ser cortadas no meio de uma palavra pelo backend.
+  // Mantém apenas o trecho que existe literalmente no texto, sem palavra partida.
+  if (/[A-Za-zÀ-ÖØ-öø-ÿ0-9]/.test(after)) {
+    const cut = clean.lastIndexOf(' ');
+    if (cut > 20) return clean.slice(0, cut).trim();
+  }
+  return clean;
+}
+
 function mapAiProblems(metricas, text) {
   const errors = Array.isArray(metricas?.erros_categorizados) ? metricas.erros_categorizados : [];
   return errors.map((error, index) => {
     const severity =
       error.gravidade === 'grave' ? 'error' : error.gravidade === 'leve' ? 'info' : 'warning';
-    const line = Number(error.linha) || findLineByTrecho(text, error.trecho);
+    const trecho = cleanProblemTrecho(text, error.trecho);
+    const line = Number(error.linha) || findLineByTrecho(text, trecho);
     return {
       id: `ia_${index}_${error.codigo_erro}`,
       source: error.origem === 'sistema' ? 'sistema' : 'ia',
       severity,
       competencia: error.competencia || 'GERAL',
       code: error.codigo_erro,
-      message: error.descricao || 'Apontamento do tutor.',
-      hint: error.trecho ? `Trecho: “${error.trecho}”` : null,
+      message:
+        error.descricao ||
+        `O trecho não atende ao critério ${error.competencia || 'avaliado'}; veja a linha indicada.`,
+      hint: trecho ? `Trecho: “${trecho}”` : null,
       line: line || null,
-      trecho: error.trecho || null
+      trecho
     };
   });
 }
@@ -1275,7 +1556,16 @@ function refreshProblems() {
       stage: essay.stage,
       connectives: knowledge.connectives || connectivesCache
     });
-    const ai = [...(essay.aiProblems || []), ...(essay.liveProblems || [])];
+    const ai = [...(essay.aiProblems || []), ...(essay.liveProblems || [])].map((problem) => {
+      if (!problem.trecho) return problem;
+      const trecho = cleanProblemTrecho(essay.text, problem.trecho);
+      if (trecho === problem.trecho) return problem;
+      return {
+        ...problem,
+        trecho,
+        hint: trecho ? `Trecho: “${trecho}”` : problem.hint
+      };
+    });
     currentProblems = dedupeProblems([...lint, ...ai]);
     currentCoach = buildLocalCoach({
       text: essay.text,
@@ -1300,11 +1590,9 @@ function refreshProblems() {
 
   if (editor) editor.setProblems(currentProblems);
   renderProblems();
-  renderGhost();
   renderStatus();
   renderOutline();
   renderTutorLive();
-  renderBreadcrumbs();
   if (essay) scheduleCoachAi();
 }
 
@@ -1316,11 +1604,20 @@ function renderProblems() {
   if (badge) badge.textContent = String(currentProblems.length);
 
   if (currentProblems.length === 0) {
-    el.innerHTML = `<div class="empty-state">${
-      activeEssay()
-        ? 'Nenhum problema evidente até aqui. Continue escrevendo e verifique com o tutor ao final.'
-        : 'Abra ou crie uma redação para receber apontamentos por linha.'
-    }</div>`;
+    const essay = activeEssay();
+    const fb = essay?.lastAnalysis?.feedback_aluno;
+    if (essay) {
+      const message = fb?.diagnostico_resumido
+        ? escapeHtml(fb.diagnostico_resumido)
+        : 'Nenhum problema evidente até aqui. Continue escrevendo e verifique com o tutor ao final.';
+      const next = fb?.proximo_passo
+        ? `<br><strong>Próximo passo:</strong> ${escapeHtml(fb.proximo_passo)}`
+        : '';
+      el.innerHTML = `<div class="empty-state" style="text-align:left">${message}${next}</div>`;
+    } else {
+      el.innerHTML =
+        '<div class="empty-state">Abra ou crie uma redação para receber apontamentos por linha.</div>';
+    }
     return;
   }
 
@@ -1341,9 +1638,6 @@ function renderProblems() {
                 : ''
             }
             ${problem.line ? `<span class="line-badge">Ln ${problem.line}</span>` : ''}
-            <span class="source-badge ${problem.source === 'ia' ? 'ia' : ''}">${
-        problem.source === 'ia' ? 'IA' : problem.source === 'sistema' ? 'Sistema' : 'Local'
-      }</span>
           </span>
         </button>`;
     })
@@ -1355,85 +1649,6 @@ function renderProblems() {
     badge.title = `${counts.errors} erro(s), ${counts.warnings} aviso(s), ${counts.infos} dica(s)`;
   }
   if (strongest) el.title = strongest.message;
-}
-
-function renderGhost() {
-  const el = $('ghostHint');
-  if (!el) return;
-  const essay = activeEssay();
-  if (!essay) {
-    el.classList.add('hidden');
-    return;
-  }
-  let hint = null;
-  if (
-    state.settings.liveCoach &&
-    currentCoach &&
-    currentProblems.length === 0 &&
-    currentCoach.key !== dismissedCoachKey
-  ) {
-    hint = {
-      line: currentCoach.line,
-      message: `${currentCoach.headline}: ${currentCoach.questions?.[0] || currentCoach.message}`
-    };
-  }
-  if (!hint) {
-    hint = topSuggestion(currentProblems, {
-      text: essay.text,
-      stage: essay.stage,
-      level: state.profile?.level || 'intermediario'
-    });
-  }
-  if (!hint) {
-    el.classList.add('hidden');
-    return;
-  }
-  el.classList.remove('hidden');
-  el.dataset.line = hint.line || '';
-  el.dataset.message = hint.message || '';
-  const textEl = $('ghostHintText');
-  if (textEl) textEl.textContent = hint.message;
-  const goBtn = $('ghostGoBtn');
-  if (goBtn) goBtn.disabled = !hint.line;
-}
-
-/* ------------------------------------------------------------------ */
-/* Navegação estrutural, busca e versões                               */
-/* ------------------------------------------------------------------ */
-
-function renderBreadcrumbs() {
-  const el = $('breadcrumbs');
-  if (!el) return;
-  const essay = activeEssay();
-  if (!essay) {
-    el.innerHTML = '<span class="crumb muted">Nenhum arquivo aberto</span>';
-    return;
-  }
-  const structure = currentStructure || analyzeStructure(essay.text, essay.stage);
-  const line = lastCursor?.line || 1;
-  const paragraph = structure.paragraphs.find((p) => line >= p.startLine && line <= p.endLine);
-  const parts = [
-    { label: essay.fileName, icon: 'file', action: null },
-    { label: shortTheme(essay.theme || 'Tema livre ENEM', 52), action: 'theme' },
-    { label: stageShort(essay.stage || 'completa'), action: null }
-  ];
-  if (paragraph) {
-    parts.push({
-      label: `${paragraph.roleLabel} · Ln ${line}`,
-      action: 'line',
-      line: paragraph.startLine
-    });
-  } else {
-    parts.push({ label: `Ln ${line}`, action: null });
-  }
-  el.innerHTML = parts
-    .map((part, index) => {
-      const sep = index > 0 ? `<span class="crumb-sep">›</span>` : '';
-      const icon = part.icon ? `<span class="crumb-icon">${icons[part.icon] || ''}</span>` : '';
-      const attr = part.line ? ` data-crumb-line="${part.line}"` : '';
-      return `${sep}<span class="crumb"${attr}>${icon}${escapeHtml(part.label)}</span>`;
-    })
-    .join('');
 }
 
 function renderOutline() {
@@ -1608,12 +1823,41 @@ function buildTutorMessage(result, { mode = 'chat', essay = null } = {}) {
   const parts = [];
 
   if (mode === 'verify') {
-    const maximo = metrics.nota_maxima || 1000;
-    parts.push(`**Nota estimada: ${metrics.nota_total ?? 0}/${maximo}**`);
-    if (metrics.faixa_nota && metrics.confianca) {
-      parts.push(
-        `Faixa provável: ${metrics.faixa_nota.minimo}–${metrics.faixa_nota.maximo} (confiança ${metrics.confianca}).`
-      );
+    const temNotaTotal =
+      metrics.nota_total != null &&
+      metrics.nota_total !== '' &&
+      Number.isFinite(Number(metrics.nota_total));
+    if (temNotaTotal) {
+      const maximo = Number(metrics.nota_maxima) || 1000;
+      parts.push(`**Nota estimada: ${Number(metrics.nota_total)}/${maximo}**`);
+      if (metrics.faixa_nota && metrics.confianca) {
+        parts.push(
+          `Faixa provável: ${metrics.faixa_nota.minimo}–${metrics.faixa_nota.maximo} (confiança ${metrics.confianca}).`
+        );
+      }
+    } else {
+      parts.push('**Avaliação parcial — sem nota total**');
+      const naoAvaliadas = [];
+      if (Array.isArray(metrics.partes_nao_avaliadas)) {
+        const labels = {
+          introducao: 'Introdução',
+          desenvolvimento_1: 'Desenvolvimento 1',
+          desenvolvimento_2: 'Desenvolvimento 2',
+          conclusao: 'Conclusão'
+        };
+        for (const part of metrics.partes_nao_avaliadas) {
+          naoAvaliadas.push(labels[part] || part);
+        }
+      }
+      if (Array.isArray(metrics.competencias_nao_aplicaveis)) {
+        for (const key of metrics.competencias_nao_aplicaveis) {
+          const label = `${key.toUpperCase()} (não avaliado)`;
+          if (!naoAvaliadas.includes(label)) naoAvaliadas.push(label);
+        }
+      }
+      if (naoAvaliadas.length) {
+        parts.push(`Não avaliado nesta rodada: ${naoAvaliadas.join(', ')}.`);
+      }
     }
     if (metrics.risco_nota_zero) {
       parts.push(`⚠️ **Risco de nota zero:** ${metrics.motivo_zero || 'revise as regras de anulação.'}`);
@@ -1622,11 +1866,9 @@ function buildTutorMessage(result, { mode = 'chat', essay = null } = {}) {
       const cite = fb.acerto_verificado && fb.trecho_acerto ? ` — “${fb.trecho_acerto}”` : '';
       parts.push(`**Ponto forte:** ${fb.elogio_pontual}${cite}`);
     }
-    if (Array.isArray(metrics.competencias_nao_aplicaveis) && metrics.competencias_nao_aplicaveis.length) {
+    if (temNotaTotal && Array.isArray(metrics.competencias_parciais) && metrics.competencias_parciais.length) {
       parts.push(
-        `Nesta etapa, ${metrics.competencias_nao_aplicaveis
-          .map((key) => key.toUpperCase())
-          .join(', ')} não pode(m) ser avaliada(s) por inteiro.`
+        `Atenção: ${metrics.competencias_parciais.map((key) => key.toUpperCase()).join(', ')} foram avaliadas apenas em parte do texto.`
       );
     }
   }
@@ -1646,7 +1888,7 @@ function buildTutorMessage(result, { mode = 'chat', essay = null } = {}) {
     parts.push(`Foco prioritário: ${fb.foco_prioritario}`);
   }
   if (mode === 'verify' && essay) {
-    parts.push('Apontei os detalhes no painel Problemas e em Métricas, com linha e trecho.');
+    parts.push('Apontei os detalhes no painel Problemas e na aba Nota, com linha e trecho.');
   }
 
   return parts.filter(Boolean).join('\n\n') || 'Vamos revisar juntos? Conte o que você quer melhorar primeiro.';
@@ -1665,7 +1907,7 @@ async function runVerify() {
     toast('Escreva algo antes de pedir a verificação.', 'warning');
     return;
   }
-  if (estimateLines(text) < 8 && essay.stage === 'completa') {
+  if (estimateLines(text) < 8 && essay.stage === 'completa' && !isIntroductionOnly(text)) {
     toast('O texto ainda tem menos de 8 linhas. Desenvolva mais antes da nota.', 'warning', 5200);
   }
 
@@ -1697,9 +1939,13 @@ async function runVerify() {
     essay.lastAnalysis = { ...result, at: new Date().toISOString() };
     essay.aiProblems = mapAiProblems(result.metricas_sistema, text);
     essay.liveProblems = [];
-    const total = result.metricas_sistema?.nota_total || 0;
-    const maximo = result.metricas_sistema?.nota_maxima || 1000;
-    essay.bestScore = Math.max(essay.bestScore || 0, total);
+    const rawTotal = result.metricas_sistema?.nota_total;
+    const hasTotal = rawTotal != null && rawTotal !== '' && Number.isFinite(Number(rawTotal));
+    const total = hasTotal ? Number(rawTotal) : null;
+    const maximo = hasTotal ? Number(result.metricas_sistema?.nota_maxima) || 1000 : null;
+    if (hasTotal) {
+      essay.bestScore = Math.max(Number(essay.bestScore) || 0, total);
+    }
     touchEssay(essay);
 
     pushChat(state, essay.id, {
@@ -1714,20 +1960,26 @@ async function runVerify() {
     });
 
     addOutput(
-      `Verificação concluída: ${total}/${maximo} · ${result.provider}/${result.model || 'modelo padrão'} · ${
-        result.auditoria?.evidencias?.aceitos ?? 0
-      } evidência(s) válida(s) · ${Math.round(result.latencyMs || 0)} ms.`,
-      total > 0 ? 'success' : 'warn'
+      hasTotal
+        ? `Verificação concluída: ${total}/${maximo} · ${result.provider}/${result.model || 'modelo padrão'} · ${
+            result.auditoria?.evidencias?.aceitos ?? 0
+          } evidência(s) válida(s) · ${Math.round(result.latencyMs || 0)} ms.`
+        : `Verificação parcial concluída (sem nota total) · ${result.provider}/${result.model || 'modelo padrão'} · ${
+            result.auditoria?.evidencias?.aceitos ?? 0
+          } evidência(s) válida(s) · ${Math.round(result.latencyMs || 0)} ms.`,
+      hasTotal ? (total >= 560 ? 'success' : 'warn') : 'warn'
     );
     if (result.persistence?.warning) addOutput(result.persistence.warning, 'warn');
 
     renderAll();
-    openPanel('metrics');
+    openPanel('nota');
     syncEditorSelection();
     persist();
     toast(
-      `Nota estimada: ${total}/${maximo}. Veja onde perdeu pontos em Métricas.`,
-      total >= 560 ? 'success' : 'warning',
+      hasTotal
+        ? `Nota estimada: ${total}/${maximo}. Veja onde perdeu pontos na aba Nota.`
+        : 'Avaliação parcial concluída sem nota total. Veja o que foi e o que não foi avaliado na aba Nota.',
+      hasTotal && total >= 560 ? 'success' : 'warning',
       5200
     );
   } catch (error) {
@@ -1742,7 +1994,7 @@ async function runVerify() {
       toast('Muitas chamadas em pouco tempo. Aguarde um minuto e tente novamente.', 'warning', 6000);
     }
     renderMetrics();
-    openPanel('metrics');
+    openPanel('nota');
     persist();
   } finally {
     busy.verify = false;
@@ -1867,16 +2119,8 @@ function renderChat() {
   const essay = activeEssay();
   const messages = getChat(state, essay?.id);
   const container = $('chatMessages');
-  const context = $('chatContext');
   const helpSelect = $('helpLevelSelect');
   if (helpSelect) helpSelect.value = String(state.settings.helpLevel || 1);
-  if (context) {
-    context.textContent = essay
-      ? `${shortTheme(essay.theme, 44)} • ${stageShort(essay.stage)} • ${levelShort(
-          state.profile?.level || 'intermediario'
-        )}`
-      : 'Nenhum arquivo aberto • Tutor pronto';
-  }
 
   if (!container) return;
 
@@ -1895,14 +2139,7 @@ function renderChat() {
               <div class="chat-meta">Você • ${escapeHtml(formatTime(message.at))}</div>
             </div>`;
         }
-        const meta = [
-          'Tutor',
-          formatTime(message.at),
-          message.provider ? providerLabel(message.provider) : null,
-          message.latencyMs ? `${Math.round(message.latencyMs)} ms` : null
-        ]
-          .filter(Boolean)
-          .join(' • ');
+        const meta = ['Tutor', formatTime(message.at)].filter(Boolean).join(' • ');
         return `<div class="chat-msg assistant ${message.kind === 'error' ? 'error' : ''}">
             <div class="chat-bubble">${richText(message.content)}</div>
             <div class="chat-meta">${escapeHtml(meta)}</div>
@@ -2084,18 +2321,35 @@ function renderMetrics() {
   }
 
   const m = analysis.metricas_sistema || {};
-  const total = Number(m.nota_total) || 0;
-  const maximo = Number(m.nota_maxima) || 1000;
-  const cls = scoreClass(total);
+  const fb = analysis.feedback_aluno || {};
+  const hasTotal =
+    m.nota_total != null && m.nota_total !== '' && Number.isFinite(Number(m.nota_total));
+  const total = hasTotal ? Number(m.nota_total) : null;
+  const maximo = hasTotal ? Number(m.nota_maxima) || 1000 : 0;
+  const cls = hasTotal ? scoreClass(total) : 'partial';
   const errors = Array.isArray(m.erros_categorizados) ? m.erros_categorizados : [];
   const elements = m.elementos_c5_presentes || {};
-  const naoAplicaveis = new Set(m.competencias_nao_aplicaveis || []);
+  const naoAplicaveis = new Set([
+    ...(m.competencias_nao_aplicaveis || []),
+    ...Object.entries(m.aplicabilidade || {})
+      .filter(([, value]) => value === 'na')
+      .map(([key]) => key)
+  ]);
+  const partesNaoAvaliadas = Array.isArray(m.partes_nao_avaliadas) ? m.partes_nao_avaliadas : [];
+  const partLabels = {
+    introducao: 'Introdução',
+    desenvolvimento_1: 'Desenvolvimento 1',
+    desenvolvimento_2: 'Desenvolvimento 2',
+    conclusao: 'Conclusão'
+  };
 
   const prevAnalysis = essay.previousAnalysis;
   const prev = prevAnalysis?.metricas_sistema;
-  const prevComparable = Boolean(
-    prev && prev.nota_total != null && prevAnalysis.etapa === analysis.etapa
-  );
+  const prevHasTotal =
+    prev && prev.nota_total != null && prev.nota_total !== '' && Number.isFinite(Number(prev.nota_total));
+  const prevStage = prevAnalysis?.etapa_efetiva || prevAnalysis?.etapa;
+  const currStage = analysis.etapa_efetiva || m.etapa_efetiva || analysis.etapa;
+  const prevComparable = Boolean(prevHasTotal && hasTotal && prevStage === currStage);
   const deltaFor = (key) => {
     if (!prevComparable || prev[key] == null || m[key] == null) return null;
     return Number(m[key]) - Number(prev[key]);
@@ -2111,11 +2365,12 @@ function renderMetrics() {
 
   const bars = COMPETENCIES.map((comp) => {
     const key = comp.key.replace('nota_', '');
-    if (naoAplicaveis.has(key) || m[comp.key] == null) {
+    const status = m.aplicabilidade?.[key];
+    if (naoAplicaveis.has(key) || m[comp.key] == null || status === 'na') {
       return `<div class="comp-row na">
         <span>${escapeHtml(comp.label)}</span>
         <span class="comp-bar"><span class="comp-fill na" style="width:0%"></span></span>
-        <span class="comp-value">n/a</span>
+        <span class="comp-value">não avaliado</span>
       </div>`;
     }
     const value = Number(m[comp.key]) || 0;
@@ -2126,10 +2381,12 @@ function renderMetrics() {
       delta == null || delta === 0
         ? ''
         : `<span class="comp-delta ${delta > 0 ? 'up' : 'down'}">${delta > 0 ? '+' : ''}${delta}</span>`;
+    const parcialHtml =
+      status === 'parcial' ? '<span class="comp-delta flat">parcial</span>' : '';
     return `<div class="comp-row">
         <span>${escapeHtml(comp.label)}</span>
         <span class="comp-bar"><span class="comp-fill ${barClass}" style="width:${pct}%"></span></span>
-        <span class="comp-value">${value}/200${deltaHtml}</span>
+        <span class="comp-value">${value}/200${parcialHtml}${deltaHtml}</span>
       </div>`;
   }).join('');
 
@@ -2187,7 +2444,7 @@ function renderMetrics() {
       <div class="section-title">PROPOSTA DE INTERVENÇÃO (C5)</div>
       <div class="pill-row">${c5Pills}</div>
     </div>`
-    : `<div class="empty-state" style="padding:8px">A C5 não se aplica à etapa atual: não há conclusão para avaliar.</div>`;
+    : `<div class="empty-state" style="padding:8px">C5: não avaliado nesta etapa — não há conclusão para avaliar.</div>`;
 
   const coesao = m.coesao;
   let coesaoBlock = '';
@@ -2223,7 +2480,9 @@ function renderMetrics() {
 
   const errorRows =
     errors.length === 0
-      ? '<div class="empty-state" style="padding:8px">Nenhum erro categorizado pelo tutor.</div>'
+      ? `<div class="empty-state" style="padding:8px;text-align:left">${escapeHtml(
+          fb.diagnostico_resumido || 'Nenhum erro categorizado pelo tutor: o parágrafo avaliado está bom.'
+        )}${fb.proximo_passo ? `<br><strong>Próximo passo:</strong> ${escapeHtml(fb.proximo_passo)}` : ''}</div>`
       : errors
           .map((error, index) => {
             const line = Number(error.linha) || findLineByTrecho(essay.text, error.trecho);
@@ -2244,7 +2503,7 @@ function renderMetrics() {
           .join('');
 
   const faixa =
-    m.faixa_nota && m.confianca
+    hasTotal && m.faixa_nota && m.confianca
       ? `<span class="confidence">Faixa provável ${m.faixa_nota.minimo}–${m.faixa_nota.maximo} · confiança ${escapeHtml(
           m.confianca
         )}</span>`
@@ -2254,7 +2513,19 @@ function renderMetrics() {
         analysis.auditoria.matriz_version || '—'
       )} · ${analysis.auditoria.evidencias?.aceitos ?? 0} evidência(s)</span>`
     : '';
-  const goal = total >= 800 ? 'Meta 800+ alcançada' : `Faltam ${Math.max(0, 800 - total)} pontos para 800`;
+  const goal =
+    total >= 800 ? 'Meta 800+ alcançada' : `Faltam ${Math.max(0, 800 - total)} pontos para 800`;
+  const parcialNaoAvaliadas = [
+    ...partesNaoAvaliadas.map((part) => partLabels[part] || part),
+    ...Array.from(naoAplicaveis).map((key) => `${key.toUpperCase()} (não avaliado)`)
+  ];
+  const parcialBanner = hasTotal
+    ? ''
+    : `<div class="risk-banner soft"><strong>Avaliação parcial — sem nota total.</strong> ${
+        parcialNaoAvaliadas.length
+          ? `Não avaliado nesta rodada: ${escapeHtml(parcialNaoAvaliadas.join(', '))}.`
+          : 'O texto ainda está incompleto; as competências ausentes não receberam zero.'
+      }</div>`;
 
   const rank = { grave: 0, media: 1, leve: 2 };
   const prioridades = errors
@@ -2265,7 +2536,9 @@ function renderMetrics() {
       const line = Number(error.linha) || findLineByTrecho(essay.text, error.trecho);
       return `<button class="priority-item" data-error-index="${index}">
           <span class="priority-rank">${escapeHtml(error.competencia || 'GERAL')}</span>
-          <span class="priority-text">${escapeHtml(error.descricao || 'Apontamento do tutor.')}</span>
+          <span class="priority-text">${escapeHtml(
+            error.descricao || 'Problema identificado neste trecho; veja o apontamento completo.'
+          )}${error.trecho ? ` <span style="color:#8b8b8b">“${escapeHtml(error.trecho)}”</span>` : ''}</span>
           ${line ? `<span class="line-badge">Ln ${line}</span>` : ''}
         </button>`;
     })
@@ -2277,23 +2550,32 @@ function renderMetrics() {
       </div>`
     : '';
 
+  const goalBlock = hasTotal
+    ? `<div class="metric-goal">
+      <span>${escapeHtml(goal)}</span>
+      <span class="goal-bar"><span class="goal-fill" style="width:${Math.min(
+        100,
+        (total / Math.max(maximo, 1)) * 100
+      )}%"></span></span>
+    </div>`
+    : '';
+
   el.innerHTML = `<div class="score-hero">
-      <div class="score-big ${cls}">${total}</div>
+      <div class="score-big ${cls}">${hasTotal ? total : '—'}</div>
       <div class="score-caption">
-        <strong>Nota estimada / ${maximo}</strong>
-        <span>${escapeHtml(stageLabel(essay.stage))} · ${escapeHtml(analysis.provider || '')} ${
-    analysis.model ? `/ ${escapeHtml(analysis.model)}` : ''
-  }</span>
+        <strong>${hasTotal ? `Nota estimada / ${maximo}` : 'Sem nota total (avaliação parcial)'}</strong>
+        <span>${escapeHtml(stageLabel(analysis.etapa_efetiva || m.etapa_efetiva || essay.stage))}</span>
         ${faixa}
         ${evolucao}
       </div>
       <div class="score-meta">
-        ${escapeHtml(formatDate(analysis.at))}<br>
-        ${analysis.latencyMs ? `${Math.round(analysis.latencyMs)} ms` : ''}
+        ${escapeHtml(formatDate(analysis.at))}
       </div>
     </div>
 
     ${erroAnterior}
+
+    ${parcialBanner}
 
     ${risk}
 
@@ -2312,16 +2594,14 @@ function renderMetrics() {
       <div class="metric-errors">${errorRows}</div>
     </div>
 
-    <div class="metric-goal">
-      <span>${escapeHtml(goal)}</span>
-      <span class="goal-bar"><span class="goal-fill" style="width:${Math.min(
-        100,
-        (total / Math.max(maximo, 1)) * 100
-      )}%"></span></span>
-    </div>
+    ${goalBlock}
 
     <div class="metric-footnote">
-      <span>Nota formativa estimada por IA, não é correção oficial do INEP.</span>
+      <span>${
+        hasTotal
+          ? 'Nota formativa estimada por IA, não é correção oficial do INEP.'
+          : 'Avaliação parcial: o que falta foi marcado como não avaliado, não como zero.'
+      }</span>
       ${auditoria}
     </div>`;
 }
@@ -2344,16 +2624,25 @@ function renderStats() {
     return;
   }
 
-  const completas = analyzed.filter((e) => (e.lastAnalysis?.etapa || e.stage) === 'completa');
-  const totals = completas.map((e) => e.lastAnalysis?.metricas_sistema?.nota_total || 0);
-  const best = totals.length ? Math.max(...totals) : 0;
+  const completas = analyzed.filter((e) => {
+    const m = e.lastAnalysis?.metricas_sistema;
+    if (!m || m.nota_total == null || m.nota_total === '' || !Number.isFinite(Number(m.nota_total))) {
+      return false;
+    }
+    const stage = e.lastAnalysis?.etapa_efetiva || e.lastAnalysis?.etapa || e.stage;
+    return stage === 'completa' && m.avaliacao_completa !== false;
+  });
+  const totals = completas
+    .map((e) => Number(e.lastAnalysis?.metricas_sistema?.nota_total))
+    .filter((value) => Number.isFinite(value));
+  const best = totals.length ? Math.max(...totals) : null;
   const avg = totals.length
     ? Math.round(totals.reduce((sum, value) => sum + value, 0) / totals.length)
-    : 0;
+    : null;
 
   summary.innerHTML = `<div class="stat-card"><span>Verificações</span><strong>${analyzed.length}</strong></div>
-    <div class="stat-card"><span>Melhor nota</span><strong>${best}</strong></div>
-    <div class="stat-card"><span>Média (completas)</span><strong>${avg}</strong></div>
+    <div class="stat-card"><span>Melhor nota</span><strong>${best != null ? best : '—'}</strong></div>
+    <div class="stat-card"><span>Média (completas)</span><strong>${avg != null ? avg : '—'}</strong></div>
     <div class="stat-card"><span>Arquivos</span><strong>${state.essays.length}</strong></div>`;
 
   if (competenciesEl) {
@@ -2486,136 +2775,275 @@ async function openDashboard() {
 /* Painéis e status                                                    */
 /* ------------------------------------------------------------------ */
 
-function openPanel(name) {
-  activePanel = name;
-  $('bottomPanel').classList.remove('collapsed');
+function clampPanelHeight(value) {
+  const editorArea = $('editorArea');
+  const fallback =
+    Number.isFinite(Number(value)) && Number(value) > 0 ? Number(value) : PANEL_LIMITS.default;
+  if (!editorArea) return Math.max(PANEL_LIMITS.min, Math.min(PANEL_LIMITS.max, Math.round(fallback)));
+  const available = editorArea.clientHeight - PANEL_LIMITS.minEditorHeight;
+  const max = Math.max(PANEL_LIMITS.min, Math.min(PANEL_LIMITS.max, available));
+  return Math.max(PANEL_LIMITS.min, Math.min(max, Math.round(fallback)));
+}
+
+function applyPanelHeight() {
+  const panel = $('bottomPanel');
+  if (!panel) return;
+  const height = clampPanelHeight(state.ui.panelHeight);
+  state.ui.panelHeight = height;
+  panel.style.setProperty('--panel-height', `${height}px`);
+}
+
+function syncPanelChrome() {
+  const panel = $('bottomPanel');
+  const editorArea = $('editorArea');
   const toggle = $('togglePanelBtn');
+  if (!panel) return;
+  const collapsed = panel.classList.contains('collapsed');
+  editorArea?.classList.toggle('panel-collapsed', collapsed);
   if (toggle) {
-    toggle.innerHTML = icons.chevronDown;
-    toggle.title = 'Recolher painel (Ctrl+J)';
+    toggle.innerHTML = collapsed ? icons.chevronRight : icons.chevronDown;
+    toggle.title = collapsed ? 'Expandir painel (Ctrl+J)' : 'Recolher painel (Ctrl+J)';
+    toggle.setAttribute('aria-expanded', String(!collapsed));
   }
+}
+
+function openPanel(name) {
+  if (name === 'metrics') name = 'nota';
+  if (name === 'terminal' || name === 'console') {
+    setView('console', { forceOpen: true });
+    return;
+  }
+  if (name === 'output') return;
+  if (name !== 'problems' && name !== 'nota') name = 'problems';
+  activePanel = name;
+  const panel = $('bottomPanel');
+  if (!panel) return;
+  state.ui.panelCollapsed = false;
+  panel.classList.remove('collapsed');
+  applyPanelHeight();
+  syncPanelChrome();
+  persist();
   document.querySelectorAll('.panel-tab').forEach((tab) => {
-    tab.classList.toggle('active', tab.dataset.panel === name);
+    const active = tab.dataset.panel === name;
+    tab.classList.toggle('active', active);
+    tab.setAttribute('aria-selected', String(active));
   });
   document.querySelectorAll('.panel-view').forEach((view) => {
     view.classList.toggle('hidden', view.dataset.panelView !== name);
   });
-  if (name === 'metrics') renderMetrics();
+  if (name === 'nota') renderMetrics();
   if (name === 'problems') renderProblems();
-  if (name === 'output') renderOutput();
-  if (name === 'terminal') {
-    renderTerminal();
-    window.setTimeout(() => $('terminalInput')?.focus(), 30);
-  }
+  window.setTimeout(() => editor?.layout?.(), 30);
 }
 
 function togglePanel() {
   const panel = $('bottomPanel');
-  panel.classList.toggle('collapsed');
-  const button = $('togglePanelBtn');
-  if (button) {
-    button.innerHTML = panel.classList.contains('collapsed') ? icons.chevronRight : icons.chevronDown;
-    button.title = panel.classList.contains('collapsed') ? 'Expandir painel (Ctrl+J)' : 'Recolher painel (Ctrl+J)';
+  if (!panel) return;
+  state.ui.panelCollapsed = !panel.classList.contains('collapsed');
+  panel.classList.toggle('collapsed', state.ui.panelCollapsed);
+  syncPanelChrome();
+  if (!state.ui.panelCollapsed) {
+    applyPanelHeight();
+    if (activePanel === 'nota') renderMetrics();
+    else renderProblems();
   }
+  persist();
+  window.setTimeout(() => editor?.layout?.(), 30);
+}
+
+function initPanelResizer() {
+  const handle = $('panelResize');
+  const panel = $('bottomPanel');
+  if (!handle || !panel) return;
+  let startY = 0;
+  let startHeight = PANEL_LIMITS.default;
+
+  const applyHeight = (next) => {
+    const height = clampPanelHeight(next);
+    state.ui.panelHeight = height;
+    panel.style.setProperty('--panel-height', `${height}px`);
+  };
+
+  const onMove = (event) => {
+    applyHeight(startHeight + (startY - event.clientY));
+  };
+
+  const stop = (event) => {
+    if (!handle.classList.contains('dragging')) return;
+    handle.classList.remove('dragging');
+    document.body.classList.remove('layout-resizing-panel');
+    if (handle.hasPointerCapture?.(event.pointerId)) handle.releasePointerCapture(event.pointerId);
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', stop);
+    window.removeEventListener('pointercancel', stop);
+    applyPanelHeight();
+    persist();
+    window.setTimeout(() => editor?.layout?.(), 30);
+  };
+
+  handle.addEventListener('pointerdown', (event) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    if (panel.classList.contains('collapsed')) return;
+    event.preventDefault();
+    startHeight = clampPanelHeight(state.ui.panelHeight);
+    startY = event.clientY;
+    handle.classList.add('dragging');
+    document.body.classList.add('layout-resizing-panel');
+    try {
+      if (handle.setPointerCapture) handle.setPointerCapture(event.pointerId);
+    } catch {
+      /* alguns navegadores/eventos sintéticos não têm ponteiro ativo */
+    }
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', stop);
+    window.addEventListener('pointercancel', stop);
+  });
+
+  handle.addEventListener('dblclick', () => {
+    applyHeight(PANEL_LIMITS.default);
+    persist();
+  });
+
+  handle.addEventListener('keydown', (event) => {
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+    event.preventDefault();
+    const step = event.shiftKey ? 48 : 16;
+    const current = clampPanelHeight(state.ui.panelHeight);
+    applyHeight(current + (event.key === 'ArrowUp' ? step : -step));
+    persist();
+  });
 }
 
 function renderStatus() {
   const essay = activeEssay();
-  const counts = countSeverities(currentProblems);
-  const total = essay?.lastAnalysis?.metricas_sistema?.nota_total;
+  const metrics = essay?.lastAnalysis?.metricas_sistema;
+  const rawTotal = metrics?.nota_total;
+  const hasTotal =
+    rawTotal != null && rawTotal !== '' && Number.isFinite(Number(rawTotal));
+  const total = hasTotal ? Number(rawTotal) : null;
+  const hasAnalysis = Boolean(essay?.lastAnalysis);
+  const words = essay ? countWords(essay.text) : 0;
+  const lines = essay ? estimateLines(essay.text) : 0;
 
-  $('statusTheme').textContent = essay ? shortTheme(essay.theme, 48) : 'Tema livre';
-  $('statusTheme').title = essay?.theme || 'Tema livre';
-  $('statusStage').textContent = stageShort(essay?.stage || 'completa');
-  $('statusProblems').textContent = `${currentProblems.length} problema${currentProblems.length === 1 ? '' : 's'}`;
-  $('statusProblems').title = `${counts.errors} erro(s), ${counts.warnings} aviso(s), ${counts.infos} dica(s)`;
-  $('statusWords').textContent = `${essay ? countWords(essay.text) : 0} palavras`;
-  $('statusLines').textContent = `~${essay ? estimateLines(essay.text) : 0} linhas`;
-  $('statusScore').textContent = total !== undefined ? `${total} / 1000` : '— / 1000';
-  $('statusScore').title =
-    total !== undefined ? 'Abrir métricas da última verificação' : 'Nenhuma verificação neste arquivo';
-  $('statusLevel').textContent = levelLabel(state.profile?.level || 'intermediario');
-  $('titlebarLevel').textContent = levelShort(state.profile?.level || 'intermediario');
-  $('statusProvider').textContent = providerLabel(state.settings.provider);
-  $('titlebarProvider').textContent = providerLabel(state.settings.provider);
-  $('statusCursor').textContent = `Ln ${lastCursor.line}, Col ${lastCursor.col}`;
-  const engineEl = $('statusEngine');
-  if (engineEl) {
-    engineEl.textContent =
-      editor?.engine === 'monaco' ? 'Monaco' : editor ? 'Editor leve' : 'Editor…';
-    engineEl.title = 'Motor do editor ativo (altere em Configurações)';
+  const wordsEl = $('statusWords');
+  if (wordsEl) wordsEl.textContent = `${words} palavra${words === 1 ? '' : 's'}`;
+  const linesEl = $('statusLines');
+  if (linesEl) linesEl.textContent = `~${lines} linha${lines === 1 ? '' : 's'}`;
+  const scoreEl = $('statusScore');
+  if (scoreEl) {
+    if (hasTotal) {
+      const maximo = Number(metrics?.nota_maxima) || 1000;
+      scoreEl.textContent = `Nota ${total} / ${maximo}`;
+      scoreEl.title = 'Abrir nota por competência';
+    } else if (hasAnalysis) {
+      scoreEl.textContent = 'Avaliação parcial · sem nota total';
+      scoreEl.title = 'Abrir o que foi e o que não foi avaliado';
+    } else {
+      scoreEl.textContent = 'Nota — / 1000';
+      scoreEl.title = 'Nenhuma verificação neste arquivo';
+    }
   }
-  const versionEl = $('statusVersion');
-  if (versionEl) {
-    const count = essay ? ensureVersions(essay).length : 0;
-    versionEl.textContent = `v${count}`;
-    versionEl.title = `${count} versão(ões) no histórico · clique para abrir`;
-  }
-
-  const docStats = $('docStats');
-  if (docStats && essay) {
-    docStats.textContent = `${countWords(essay.text)} palavras • ~${estimateLines(essay.text)} linhas`;
-  }
-  const title = $('titlebarTitle');
-  if (title) title.textContent = essay ? `${essay.fileName} — Estúdio de Redação` : 'Estúdio de Redação';
+  const tutorEl = $('statusTutor');
+  if (tutorEl) tutorEl.title = 'Abrir/fechar tutor';
 }
 
-/* ------------------------------------------------------------------ */
-/* Navegação lateral                                                   */
-/* ------------------------------------------------------------------ */
+const VIEW_MODAL_META = {
+  search: { title: 'Pesquisar nas redações' },
+  outline: { title: 'Estrutura da redação' },
+  history: { title: 'Histórico de versões' },
+  extensions: { title: 'Extensões e repertórios' },
+  stats: { title: 'Estatísticas' },
+  settings: { title: 'Configurações' },
+  profile: { title: 'Perfil' },
+  console: { title: 'Console de comandos' }
+};
+
+let activeViewModal = null;
+
+function openViewModal(view, { toggle = false } = {}) {
+  const section = document.querySelector(`#viewDock .sidebar-view[data-view="${view}"]`);
+  if (!section) return;
+  if (activeViewModal?.view === view) {
+    if (toggle) activeViewModal.close();
+    return;
+  }
+  if (activeViewModal) activeViewModal.close();
+  const meta = VIEW_MODAL_META[view] || { title: view };
+  const handle = openModal({
+    title: meta.title,
+    wide: true,
+    body: '',
+    onMount: ({ body }) => {
+      body.classList.add('view-modal-body');
+      section.classList.remove('hidden');
+      const header = section.querySelector('.sidebar-header');
+      if (header) {
+        const titleSpan = header.querySelector('span');
+        if (titleSpan) titleSpan.classList.add('hidden');
+        if (!header.querySelector('button')) header.classList.add('hidden');
+        else header.classList.add('view-modal-actions');
+      }
+      body.appendChild(section);
+      if (view === 'stats') renderStats();
+      if (view === 'search') {
+        renderSearchResults();
+        window.setTimeout(() => $('globalSearchInput')?.focus(), 30);
+      }
+      if (view === 'outline') renderOutline();
+      if (view === 'history') renderVersions();
+      if (view === 'extensions') renderExtensions();
+      if (view === 'settings') syncSettingsForm();
+      if (view === 'profile') renderProfile();
+      if (view === 'console') {
+        renderTerminal();
+        window.setTimeout(() => $('terminalInput')?.focus(), 30);
+      }
+    },
+    onClose: () => {
+      section.classList.add('hidden');
+      const header = section.querySelector('.sidebar-header');
+      if (header) {
+        header.classList.remove('view-modal-actions');
+        header.querySelector('span')?.classList.remove('hidden');
+      }
+      $('viewDock')?.appendChild(section);
+      if (activeViewModal?.view === view) activeViewModal = null;
+    }
+  });
+  handle.overlay.classList.add('view-modal-shell');
+  activeViewModal = { view, close: handle.close };
+}
 
 function setView(view, { forceOpen = false } = {}) {
   if (view === 'chat') {
     openChat();
     return;
   }
-
-  const workbench = $('workbench');
-  const sidebar = $('sidebar');
-  if (!sidebar) return;
-
-  const narrow = window.innerWidth <= 980;
-
-  if (narrow) {
-    const alreadyOpen = workbench.classList.contains('mobile-sidebar') && state.ui.view === view;
-    state.ui.view = view;
-    workbench.classList.toggle('mobile-sidebar', forceOpen ? true : !alreadyOpen);
-    state.ui.sidebarCollapsed = false;
-    workbench.classList.remove('sidebar-collapsed');
-    if (state.ui.chatOpen) {
-      state.ui.chatOpen = false;
-      workbench.classList.add('chat-closed');
-    }
-  } else {
-    workbench.classList.remove('mobile-sidebar');
-    if (forceOpen) {
-      state.ui.view = view;
+  if (view === 'explorer' || view === 'themes') {
+    const workbench = $('workbench');
+    if (!workbench) return;
+    if (window.innerWidth <= 980) {
+      workbench.classList.add('mobile-sidebar');
+      if (state.ui.chatOpen) {
+        state.ui.chatOpen = false;
+        workbench.classList.add('chat-closed');
+      }
+    } else {
+      workbench.classList.remove('mobile-sidebar');
       state.ui.sidebarCollapsed = false;
       workbench.classList.remove('sidebar-collapsed');
-    } else if (state.ui.sidebarCollapsed || state.ui.view === view) {
-      state.ui.sidebarCollapsed = !state.ui.sidebarCollapsed;
-      workbench.classList.toggle('sidebar-collapsed', state.ui.sidebarCollapsed);
-      if (!state.ui.sidebarCollapsed) state.ui.view = view;
-    } else {
-      state.ui.view = view;
+      applyLayoutWidths();
     }
+    updateLayoutButtons();
+    if (view === 'themes') {
+      window.setTimeout(() => {
+        document.querySelector('.sidebar-header-theme')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      }, 30);
+    }
+    persist();
+    return;
   }
-
-  document.querySelectorAll('.sidebar-view').forEach((section) => {
-    section.classList.toggle('hidden', section.dataset.view !== state.ui.view);
-  });
-  document.querySelectorAll('.activity-btn[data-view]').forEach((button) => {
-    button.classList.toggle('active', button.dataset.view === state.ui.view);
-  });
-
-  applyLayoutWidths();
-  updateLayoutButtons();
-  if (state.ui.view === 'stats') renderStats();
-  if (state.ui.view === 'search') renderSearchResults();
-  if (state.ui.view === 'outline') renderOutline();
-  if (state.ui.view === 'history') renderVersions();
-  if (state.ui.view === 'extensions') renderExtensions();
-  persist();
+  openViewModal(view, { toggle: !forceOpen });
 }
 
 /* ------------------------------------------------------------------ */
@@ -2632,6 +3060,7 @@ function commandList() {
     { id: 'palette', label: 'Paleta de comandos', hint: 'Ctrl+Shift+P', run: openPalette },
     { id: 'quick-open', label: 'Abrir arquivo rapidamente', hint: 'Ctrl+P', run: openQuickOpen },
     { id: 'settings', label: 'Configurações', hint: 'Ctrl+,', run: () => setView('settings', { forceOpen: true }) },
+    { id: 'profile', label: 'Perfil e conta', hint: '', run: () => setView('profile', { forceOpen: true }) },
     { id: 'explorer', label: 'Explorador de redações', hint: 'Ctrl+Shift+E', run: () => setView('explorer', { forceOpen: true }) },
     { id: 'themes', label: 'Temas ENEM', hint: '', run: () => setView('themes', { forceOpen: true }) },
     { id: 'stats', label: 'Estatísticas locais', hint: '', run: () => setView('stats', { forceOpen: true }) },
@@ -2642,9 +3071,9 @@ function commandList() {
     { id: 'extensions', label: 'Extensões e pacotes de repertório', hint: '', run: () => setView('extensions', { forceOpen: true }) },
     { id: 'dashboard', label: 'Painel de métricas do servidor', hint: '', run: openDashboard },
     { id: 'panel', label: 'Alternar painel inferior', hint: 'Ctrl+J', run: togglePanel },
-    { id: 'terminal', label: 'Abrir console de comandos', hint: '', run: () => { openPanel('terminal'); $('terminalInput')?.focus(); } },
+    { id: 'terminal', label: 'Abrir console de comandos', hint: '', run: () => setView('console', { forceOpen: true }) },
     { id: 'problems', label: 'Abrir painel de problemas', hint: '', run: () => openPanel('problems') },
-    { id: 'metrics', label: 'Abrir métricas da última verificação', hint: '', run: () => openPanel('metrics') },
+    { id: 'metrics', label: 'Abrir nota por competência', hint: '', run: () => openPanel('nota') },
     { id: 'split', label: 'Alternar visualização dividida', hint: 'Ctrl+\\', run: toggleSplit },
     { id: 'zen', label: 'Alternar modo foco', hint: 'Ctrl+K Z', run: toggleZen },
     { id: 'find', label: 'Localizar no texto', hint: 'Ctrl+F', run: () => openFindBar() },
@@ -2749,6 +3178,7 @@ function openMenu(button) {
       ['export-txt', 'Exportar redação (.txt)', ''],
       ['export-json', 'Exportar dados (.json)', ''],
       [null],
+      ['profile', 'Perfil e conta', ''],
       ['logout', 'Sair', '']
     ],
     edit: [
@@ -2769,7 +3199,9 @@ function openMenu(button) {
       ['stats', 'Estatísticas', ''],
       [null],
       ['terminal', 'Console', ''],
-      ['panel', 'Alternar painel', 'Ctrl+J'],
+      ['problems', 'Painel de problemas', ''],
+      ['metrics', 'Nota por competência', ''],
+      ['panel', 'Alternar painel inferior', 'Ctrl+J'],
       ['split', 'Visualização dividida', 'Ctrl+\\'],
       ['zen', 'Modo foco', 'Ctrl+K Z'],
       ['minimap', 'Minimapa', ''],
@@ -2819,6 +3251,16 @@ function closeMenus() {
     dropdown.innerHTML = '';
   }
   document.querySelectorAll('.menu-btn.open').forEach((button) => button.classList.remove('open'));
+  closeTutorMenu();
+}
+
+function closeTutorMenu() {
+  $('tutorMenu')?.classList.add('hidden');
+  const button = $('tutorMenuBtn');
+  if (button) {
+    button.classList.remove('active');
+    button.setAttribute('aria-expanded', 'false');
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -3585,14 +4027,20 @@ function renderTutorLive() {
   const message = $('tutorLiveMessage');
   const question = $('tutorLiveQuestion');
   const goBtn = $('tutorLiveGoBtn');
-  if (title) {
-    title.textContent = coach.source === 'ia' ? 'Tutor ao vivo · IA' : 'Tutor ao vivo · local';
-  }
+  if (title) title.textContent = 'Tutor ao vivo';
   if (focus) {
     focus.textContent = `${coach.focus || 'GERAL'}${coach.line ? ` · Ln ${coach.line}` : ''}`;
   }
-  if (headline) headline.textContent = coach.headline || 'Vamos destravar este trecho';
-  if (message) message.textContent = coach.message || '';
+  if (headline) headline.textContent = coach.headline || 'Vamos revisar este trecho';
+  if (message) {
+    const baseMessage = coach.message || '';
+    const quoteText = String(coach.trecho || '').trim();
+    const hasQuote =
+      !quoteText || baseMessage.toLowerCase().includes(quoteText.toLowerCase());
+    message.textContent = hasQuote
+      ? baseMessage
+      : `No trecho “${quoteText}”: ${baseMessage}`;
+  }
   if (question) {
     const questions = Array.isArray(coach.questions) ? coach.questions.slice(0, 2) : [];
     const extra = [];
@@ -3660,9 +4108,12 @@ async function runCoachAi() {
       })),
       localCoach: {
         headline: currentCoach.headline,
+        message: currentCoach.message,
         focus: currentCoach.focus,
         code: currentCoach.code,
-        line: currentCoach.line
+        line: currentCoach.line,
+        trecho: currentCoach.trecho,
+        questions: currentCoach.questions
       }
     });
     if (!result?.coach) throw new Error('O coach não retornou uma intervenção.');
@@ -3767,8 +4218,8 @@ function quickReplyContent(kind, essay) {
     if (!coach) return '**Pista:** continue desenvolvendo o parágrafo atual com uma causa e uma consequência.';
     const parts = [];
     if (coach.headline) parts.push(`**${coach.headline}**`);
+    if (coach.message) parts.push(coach.message);
     if (coach.hint) parts.push(`**Pista:** ${coach.hint}`);
-    else parts.push(`**Pista:** ${coach.message}`);
     if (coach.task) parts.push(`**Microtarefa:** ${coach.task}`);
     const question = coach.questions?.[0];
     if (question) parts.push(`**Pergunta:** ${question}`);
@@ -3804,13 +4255,16 @@ function quickReplyContent(kind, essay) {
       const coach = coachForProblem(strongest, { level, helpLevel });
       if (coach) {
         parts.push(`**Ponto prioritário:** ${coach.headline}`);
+        if (coach.message) parts.push(coach.message);
         if (coach.hint) parts.push(`**Pista:** ${coach.hint}`);
         if (coach.task) parts.push(`**Microtarefa:** ${coach.task}`);
         const question = coach.questions?.[0];
         if (question) parts.push(`**Pergunta:** ${question}`);
       }
     } else {
-      parts.push('Não há diagnóstico grave neste bloco. Ainda assim, toda afirmação precisa de causa e consequência.');
+      parts.push(
+        'O parágrafo está bom: não encontrei problemas graves neste bloco. O próximo passo é aprofundar a análise com causa e consequência.'
+      );
       parts.push('**Pergunta:** qual é a causa mais profunda do que você afirmou neste parágrafo?');
     }
     return parts.filter(Boolean).join('\n\n');
@@ -3964,7 +4418,6 @@ function runFind(backward = false) {
   const found = editor.findNext(query, { backward });
   if (!found) toast(`Nenhuma ocorrência de “${query}”.`, 'info', 2200);
   editor.updateCursor?.();
-  renderBreadcrumbs();
 }
 
 function replaceInFind(all = false) {
@@ -3979,7 +4432,6 @@ function replaceInFind(all = false) {
     if (!replaced) toast('Nenhuma ocorrência para substituir.', 'info', 2200);
   }
   refreshProblems();
-  renderDocMeta();
   scheduleSplitRender();
 }
 
@@ -4092,6 +4544,7 @@ function bindStaticEvents() {
   });
   document.addEventListener('click', (event) => {
     if (!event.target.closest('#menuDropdown') && !event.target.closest('.menu-btn')) closeMenus();
+    if (!event.target.closest('#tutorMenu') && !event.target.closest('#tutorMenuBtn')) closeTutorMenu();
   });
   window.addEventListener('resize', () => {
     closeMenus();
@@ -4104,22 +4557,18 @@ function bindStaticEvents() {
       workbench.classList.remove('sidebar-collapsed');
     }
     applyLayoutWidths();
+    applyPanelHeight();
+    syncPanelChrome();
     updateLayoutButtons();
   });
 
-  // Activity bar
-  document.querySelectorAll('.activity-btn').forEach((button) => {
-    button.addEventListener('click', () => {
-      if (button.dataset.action === 'chat') toggleChat();
-      else if (button.dataset.view) setView(button.dataset.view);
-    });
-  });
-
   // Layout: alternar painéis e redimensionar
+  $('mobileMenuBtn')?.addEventListener('click', openPalette);
   if ($('toggleExplorerBtn')) $('toggleExplorerBtn').addEventListener('click', toggleSidebar);
   if ($('toggleChatBtn')) $('toggleChatBtn').addEventListener('click', toggleChat);
   initResizer('sidebarResize', 'sidebar');
   initResizer('chatResize', 'chat');
+  initPanelResizer();
 
   // Explorador
   $('newEssayBtn').addEventListener('click', () => openNewEssayModal());
@@ -4160,27 +4609,9 @@ function bindStaticEvents() {
   $('customThemeInput').addEventListener('keydown', (event) => {
     if (event.key === 'Enter') applyCustomTheme($('customThemeInput').value);
   });
-  $('startFromZeroBtn').addEventListener('click', runLesson);
   $('emptyLessonBtn').addEventListener('click', runLesson);
 
-
   // Toolbar
-  $('themeSelect').addEventListener('change', () => {
-    const select = $('themeSelect');
-    const value = select.value;
-    let theme = { id: null, titulo: 'Tema livre ENEM' };
-    if (value === '__free') {
-      theme = { id: null, titulo: 'Tema livre ENEM' };
-    } else if (value === '__current') {
-      const essay = activeEssay();
-      if (essay) theme = { id: essay.themeId, titulo: essay.theme };
-    } else if (value) {
-      const found = themes.find((t) => String(t.id) === String(value));
-      if (found) theme = found;
-    }
-    applyTheme(theme);
-  });
-
   $('stageSelect').addEventListener('change', () => {
     const essay = ensureEssay();
     essay.stage = $('stageSelect').value;
@@ -4222,6 +4653,25 @@ function bindStaticEvents() {
       display: 'Pode me dar mais ajuda sobre o ponto mais importante?'
     });
   });
+  $('tutorMenuBtn')?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    const menu = $('tutorMenu');
+    if (!menu) return;
+    const open = menu.classList.toggle('hidden') === false;
+    $('tutorMenuBtn').classList.toggle('active', open);
+    $('tutorMenuBtn').setAttribute('aria-expanded', String(open));
+  });
+  $('tutorMenu')?.addEventListener('click', (event) => {
+    const quick = event.target.closest('[data-quick]');
+    if (quick) {
+      closeTutorMenu();
+      handleQuickAction(quick.dataset.quick);
+    }
+  });
+  $('startLessonMenuBtn')?.addEventListener('click', () => {
+    closeTutorMenu();
+    runLesson();
+  });
   $('closeChatBtn').addEventListener('click', toggleChat);
   $('newChatBtn').addEventListener('click', () => {
     const essay = activeEssay();
@@ -4255,23 +4705,10 @@ function bindStaticEvents() {
   $('chatSuggestions').addEventListener('click', (event) => {
     const chip = event.target.closest('[data-suggestion]');
     if (!chip) return;
+    closeTutorMenu();
     const text = chip.dataset.suggestion;
     if (text === 'Quero começar do zero') runLesson();
     else sendChatMessage(text);
-  });
-
-  // Ghost hint
-  $('ghostGoBtn').addEventListener('click', () => {
-    const line = Number($('ghostHint').dataset.line) || 1;
-    focusLine(line);
-  });
-  $('ghostAskBtn').addEventListener('click', () => {
-    const message = $('ghostHint').dataset.message || '';
-    openChat();
-    const input = $('chatInput');
-    input.value = message ? `Sobre "${message}", como posso melhorar?` : 'Como posso melhorar este trecho?';
-    input.focus();
-    input.dispatchEvent(new Event('input'));
   });
 
   // Painel inferior
@@ -4279,8 +4716,8 @@ function bindStaticEvents() {
     tab.addEventListener('click', () => openPanel(tab.dataset.panel));
   });
   $('togglePanelBtn').addEventListener('click', togglePanel);
-  $('statusProblems').addEventListener('click', () => openPanel('problems'));
-  $('statusScore').addEventListener('click', () => openPanel('metrics'));
+  $('statusScore').addEventListener('click', () => openPanel('nota'));
+  $('statusTutor')?.addEventListener('click', toggleChat);
 
   $('problemsList').addEventListener('click', (event) => {
     const item = event.target.closest('[data-problem-id]');
@@ -4349,7 +4786,6 @@ function bindStaticEvents() {
     state.settings.liveCoach = $('settingLiveCoach').checked;
     persist();
     renderTutorLive();
-    renderGhost();
     if (state.settings.liveCoach) {
       toast('Tutor local ao vivo ativado: diagnósticos viram perguntas enquanto você escreve.', 'info', 3600);
       scheduleProactiveNudge();
@@ -4474,16 +4910,6 @@ function bindStaticEvents() {
     splitTarget = $('secondarySelect').value || 'base';
     renderSplit();
   });
-  $('statusVersion')?.addEventListener('click', () => setView('history', { forceOpen: true }));
-  $('statusEngine')?.addEventListener('click', () => setView('settings', { forceOpen: true }));
-  $('statusTheme')?.addEventListener('click', () => setView('themes', { forceOpen: true }));
-  $('breadcrumbs')?.addEventListener('click', (event) => {
-    const crumb = event.target.closest('[data-crumb-line]');
-    if (!crumb) return;
-    const line = Number(crumb.dataset.crumbLine);
-    if (line) focusLine(line);
-  });
-
   // Busca global
   const runGlobalSearch = debounce(() => renderSearchResults(), 120);
   $('globalSearchInput')?.addEventListener('input', runGlobalSearch);
@@ -4576,10 +5002,6 @@ function bindStaticEvents() {
   });
 
   // Tutor ao vivo e ações rápidas
-  $('tutorQuickActions')?.addEventListener('click', (event) => {
-    const chip = event.target.closest('[data-quick]');
-    if (chip) handleQuickAction(chip.dataset.quick);
-  });
   $('tutorLiveGoBtn')?.addEventListener('click', () => {
     const line = Number($('tutorLive')?.dataset.line);
     if (line) focusLine(line);
@@ -4637,7 +5059,9 @@ function bindStaticEvents() {
       closeMenus();
       const modals = document.querySelectorAll('.modal-overlay');
       if (modals.length > 0) {
-        modals[modals.length - 1].remove();
+        const top = modals[modals.length - 1];
+        if (typeof top._close === 'function') top._close();
+        else top.remove();
         return;
       }
       if (!$('findBar')?.classList.contains('hidden')) {

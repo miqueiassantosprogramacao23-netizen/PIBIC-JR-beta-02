@@ -253,6 +253,67 @@ Preencher a cada nova etapa:
 
 ---
 
+## 2026-12-26 — Reabertura do cadastro com usuário, e-mail e senha + código de verificação
+
+### Contexto / mudança de ideia
+A restrição de acesso **somente com Google** foi reavaliada: parte dos estudantes pode não ter conta Google ou não querer vinculá-la à escola. O usuário pediu que fosse possível **criar uma conta com e-mail, nome de usuário e senha**, com **código para verificar se o e-mail existe**.
+
+### O que foi feito
+- `public/index.html`: tela de acesso com abas **Entrar** e **Criar conta**; campos de usuário, e-mail, nome/apelido, nível e senha; botão de envio; link **Esqueci minha senha**; caixa de verificação por código de 6 dígitos (com reenvio e botão "Usar outra conta"); caixa de recuperação de senha; botão **Entrar com Google** mantido.
+- `public/js/app.js`: `initWelcome()` reescrito para:
+  - alternar entre login e cadastro;
+  - validar usuário (`3+` caracteres), e-mail e força da senha no cliente com as mesmas regras do servidor;
+  - cadastrar via `POST /api/auth/register` e abrir a tela de código;
+  - confirmar o e-mail via `POST /api/auth/verify-email` (cria sessão e entra no estúdio);
+  - reenviar código via `POST /api/auth/resend-verification` com cooldown de 60 s;
+  - conduzir para a verificação quando o login retorna `EMAIL_NOT_VERIFIED`;
+  - recuperar senha via `POST /api/auth/forgot-password` e `POST /api/auth/reset-password`;
+  - manter o login com Google, consentimento e restauração de sessão via `/api/auth/me`.
+- `public/styles.css`: estilos das abas, caixas de etapa, linha de botões, mensagens informativas e formulário de cadastro/recuperação.
+- Backend: **não foi necessário alterar** — as rotas e regras já existiam e já eram cobertas por testes (`tests/auth.test.js`, `tests/email-security.test.js`).
+- Documentação atualizada (`README.md`, `docs/REVISAO_TECNICA.md`, `docs/RELATORIO_PIBIC_JR.md`) para refletir a nova decisão.
+
+### Evidências
+- `node --check public/js/app.js`: OK.
+- Verificação estática do HTML: nenhum ID duplicado, todos os ícones usados existem e todos os novos IDs referenciados no JS existem.
+- `npm test`: **75 testes aprovados, 0 falhas** (os testes de cadastro, verificação, login e recuperação continuam passando).
+- Smoke test local: `/` contém os campos de cadastro/verificação e o botão Google.
+
+### Observações / pendências
+- Em produção, o código de verificação só é enviado de verdade se `RESEND_API_KEY`, `BREVO_API_KEY` ou SMTP estiverem configurados; sem provedor, o cadastro retorna `EMAIL_NOT_CONFIGURED` (comportamento intencional para não criar conta órfã).
+- Em desenvolvimento sem provedor de e-mail, o código aparece na tela (`devCode`) para permitir testes.
+- Contas criadas apenas com Google continuam podendo usar "Esqueci minha senha" com o mesmo e-mail para definir uma senha local, se desejarem.
+- Alterações ainda não commitadas (o commit será feito pelo pesquisador).
+
+---
+
+## 2026-12-27 — Reorganização da interface: cada informação em um único lugar
+
+### Contexto
+A IDE de redação acumulava elementos de versões anteriores (activity bar sem função, tema no centro, faixa de tutor acima do editor, abas de console/saída e informações duplicadas). O usuário pediu uma interface mais próxima do VS Code, com tudo visível em 1366×768, painéis redimensionáveis e cada informação em um único lugar, sem perder funcionalidades.
+
+### O que foi feito
+- **Sidebar esquerda:** apenas “Redações” e “Tema” (lista rolável internamente; tema personalizado sempre visível). Activity bar removida.
+- **Centro:** cabeçalho de uma linha com abas, etapa e **Verificar com tutor**; removida a faixa “TUTOR” e o cartão duplicado acima do editor.
+- **Painel direito:** apenas conversa com tutor, composer fixo, seletor compacto **Ajuda 1–4** e menu de ações/sugestões; cartão “Tutor ao vivo” unificado dentro da conversa.
+- **Painel inferior:** abas **Problemas** e **Nota** (5 competências), recolhível e redimensionável, começando recolhido. Console continua acessível como modal pelo menu Ver, paleta e comandos; Saída saiu da interface mantendo o log interno.
+- **Barra de status:** palavras, linhas, nota e estado do tutor apenas; provedor/modelo/latência continuam no histórico, mas não são exibidos.
+- **Modais:** busca global, estrutura, histórico, extensões, estatísticas, configurações, perfil e console passaram a abrir em modais pela paleta, menus e atalhos (`#viewDock` guarda as seções).
+- **Diagnósticos precisos:** `markerRangeFor` e o editor leve sublinham apenas o `trecho` localizável; sem fallback para a linha/parágrafo inteiro. No editor leve, trechos sobrepostos preservam a severidade mais forte e o restante do intervalo. Monaco busca o trecho no texto completo (suporta quebra de linha). `lint.js` ganhou `leadingConnectiveText`; `app.js` limpa citações truncadas de IA; `icons.js` ganhou o ícone `more`.
+- **Responsividade:** menu de comandos no topo em telas ≤ 980 px; painéis viram gavetas; sem overflow de texto em 1366×768.
+
+### Evidências
+- `npm test`: **75/75 testes passando**.
+- `node --check` nos JS alterados e verificação estática de IDs e ícones: OK.
+- Verificação visual em iframe 1366×768: criação/edição de redação, painel Problemas/Nota, modais de busca e console, menu do tutor, paleta, redimensionamento de painéis e sublinhado preciso no editor leve e no Monaco.
+- Arquivo temporário `public/__preview.html` removido e servidor/proxy de teste encerrados.
+
+### Observações
+- Alterações do assistente permanecem não commitadas; o commit é feito pelo pesquisador.
+- A validação com credenciais reais de Google/IA/e-mail continua dependendo da configuração dos segredos no ambiente.
+
+---
+
 ## Itens a preencher pelo(a) pesquisador(a)
 - [ ] Nome completo, curso/série e instituição.
 - [ ] Nome do(a) orientador(a) e linha de pesquisa.

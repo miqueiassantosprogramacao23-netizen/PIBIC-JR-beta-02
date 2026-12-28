@@ -107,7 +107,7 @@ export function validateEvidence(errors, essayText, { maxErrors = MAX_ERRORS } =
 
     accepted.push({
       ...normalized,
-      descricao: normalized.descricao || 'Apontamento do tutor.',
+      descricao: normalized.descricao || '',
       linha: match.line,
       trecho: match.literal,
       indice: match.index

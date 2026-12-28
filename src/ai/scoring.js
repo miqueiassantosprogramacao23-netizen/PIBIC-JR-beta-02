@@ -67,9 +67,11 @@ export function deriveCompetencyScores({
   metricas = {},
   etapa = 'completa',
   errors = [],
-  direitosHumanosViolados = false
+  direitosHumanosViolados = false,
+  applicability: applicabilityOverride = null
 } = {}) {
-  const applicability = STAGE_APPLICABILITY[etapa] || STAGE_APPLICABILITY.completa;
+  const applicability =
+    applicabilityOverride || STAGE_APPLICABILITY[etapa] || STAGE_APPLICABILITY.completa;
   const risk = Boolean(metricas.risco_nota_zero);
   const elementos = metricas.elementos_c5_presentes || {};
   const c1Errors = countErrorsByCompetency(errors, 'C1');
@@ -130,6 +132,7 @@ export function computeTotals(scores) {
   let maximo = 0;
   const aplicaveis = [];
   const naoAplicaveis = [];
+  const parciais = [];
 
   for (const key of COMPETENCY_KEYS) {
     const entry = scores[key];
@@ -138,12 +141,20 @@ export function computeTotals(scores) {
       total += Number(entry.nota) || 0;
       maximo += 200;
       aplicaveis.push(key);
+      if (entry.aplicabilidade === 'parcial') parciais.push(key);
     } else {
       naoAplicaveis.push(key);
     }
   }
 
-  return { total, maximo, aplicaveis, naoAplicaveis };
+  return {
+    total,
+    maximo,
+    aplicaveis,
+    naoAplicaveis,
+    parciais,
+    completa: naoAplicaveis.length === 0 && parciais.length === 0
+  };
 }
 
 /**

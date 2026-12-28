@@ -55,7 +55,7 @@ function defaults() {
     openEssayIds: [],
     activeEssayId: null,
     chatByEssay: {},
-    ui: { view: 'explorer', sidebarCollapsed: false, chatOpen: true, sidebarWidth: 286, chatWidth: 372 }
+    ui: { view: 'explorer', sidebarCollapsed: false, chatOpen: true, sidebarWidth: 260, chatWidth: 340, panelHeight: 190, panelCollapsed: true }
   };
 }
 

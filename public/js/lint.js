@@ -1,4 +1,4 @@
-import { analyzeStructure } from './structure.js';
+import { analyzeStructure, effectiveStageFor } from './structure.js';
 
 const FALLBACK_CONNECTIVES = {
   interparagrafos: {
@@ -135,6 +135,13 @@ export function splitParagraphs(text) {
   return paragraphs.map((p) => ({ text: p.lines.join('\n'), startLine: p.startLine }));
 }
 
+function firstSentenceOf(text) {
+  const clean = String(text || '').trim();
+  if (!clean) return '';
+  const match = clean.match(/^[\s\S]*?[.!?](?=\s|$)/);
+  return (match ? match[0] : clean).trim();
+}
+
 function buildConnectiveList(connectives) {
   const source = connectives?.interparagrafos || FALLBACK_CONNECTIVES.interparagrafos;
   const list = [];
@@ -150,6 +157,17 @@ function findLeadingConnective(paragraphText, list) {
     if (connective && normalized.startsWith(connective)) return connective;
   }
   return null;
+}
+
+function leadingConnectiveText(paragraphText, connective) {
+  if (!connective) return null;
+  const words = String(paragraphText || '')
+    .trim()
+    .replace(/^["'“”‘’\-–—\s]+/, '')
+    .split(/\s+/);
+  const count = connective.split(/\s+/).length;
+  const snippet = words.slice(0, count).join(' ');
+  return snippet || null;
 }
 
 function findAll(text, regex, limit = 5) {
@@ -220,9 +238,10 @@ export function lintEssay({ text = '', stage = 'completa', connectives = null } 
   const words = countWords(source);
   const lines = estimateLines(source);
   const paragraphs = splitParagraphs(source);
+  const effectiveStage = effectiveStageFor(source, stage);
   const interList = buildConnectiveList(connectives);
 
-  if (lines > 0 && lines < 8) {
+  if (effectiveStage === 'completa' && lines > 0 && lines < 8) {
     add({
       severity: 'error',
       competencia: 'GERAL',
@@ -242,7 +261,7 @@ export function lintEssay({ text = '', stage = 'completa', connectives = null } 
     });
   }
 
-  if (stage === 'completa' && paragraphs.length > 0 && paragraphs.length < 4) {
+  if (effectiveStage === 'completa' && paragraphs.length > 0 && paragraphs.length < 4) {
     add({
       severity: 'warning',
       competencia: 'C3',
@@ -253,7 +272,7 @@ export function lintEssay({ text = '', stage = 'completa', connectives = null } 
     });
   }
 
-  if (stage === 'completa' && paragraphs.length > 5) {
+  if (effectiveStage === 'completa' && paragraphs.length > 5) {
     add({
       severity: 'info',
       competencia: 'C3',
@@ -263,7 +282,7 @@ export function lintEssay({ text = '', stage = 'completa', connectives = null } 
     });
   }
 
-  if (stage === 'introducao' && paragraphs.length > 1) {
+  if (effectiveStage === 'introducao' && paragraphs.length > 1) {
     add({
       severity: 'info',
       competencia: 'C3',
@@ -273,7 +292,7 @@ export function lintEssay({ text = '', stage = 'completa', connectives = null } 
     });
   }
 
-  if (stage === 'desenvolvimento' && paragraphs.length > 0 && paragraphs.length < 2) {
+  if (effectiveStage === 'desenvolvimento' && paragraphs.length > 0 && paragraphs.length < 2) {
     add({
       severity: 'info',
       competencia: 'C3',
@@ -283,7 +302,7 @@ export function lintEssay({ text = '', stage = 'completa', connectives = null } 
     });
   }
 
-  if (stage === 'conclusao' && paragraphs.length > 1) {
+  if (effectiveStage === 'conclusao' && paragraphs.length > 1) {
     add({
       severity: 'info',
       competencia: 'C3',
@@ -315,6 +334,7 @@ export function lintEssay({ text = '', stage = 'completa', connectives = null } 
           code: 'CONECTIVO_REPETIDO',
           message: `O operador "${connective}" foi repetido nos parágrafos ${previous} e ${i + 1}.`,
           line: paragraph.startLine,
+          trecho: leadingConnectiveText(paragraph.text, connective),
           hint: 'Varie os conectivos para mostrar relações lógicas diferentes.'
         });
       }
@@ -419,13 +439,20 @@ export function lintEssay({ text = '', stage = 'completa', connectives = null } 
         message: `Período com ${sentenceWords} palavras. Pode comprometer a clareza da C1.`,
         hint: 'Divida em duas ou três orações com pontuação adequada.',
         line: lineOfIndex(source, sentence.index),
-        trecho: sentenceText.slice(0, 100)
+        trecho: (() => {
+          const cut = sentenceText.slice(0, 100);
+          if (cut.length < sentenceText.length) {
+            const lastSpace = cut.lastIndexOf(' ');
+            if (lastSpace > 20) return cut.slice(0, lastSpace).trim();
+          }
+          return cut;
+        })()
       });
     }
   }
 
   // Heurística da C5
-  const c5 = analyzeC5(source, stage);
+  const c5 = analyzeC5(source, effectiveStage);
   if (c5.applicable && c5.missing && c5.missing.length > 0) {
     for (const missing of c5.missing) {
       add({
@@ -440,7 +467,7 @@ export function lintEssay({ text = '', stage = 'completa', connectives = null } 
   }
 
   // Estrutura da redação: papéis dos parágrafos, tese e repertório.
-  const structure = analyzeStructure(source, stage);
+  const structure = analyzeStructure(source, effectiveStage);
   const existingCodes = new Set(problems.map((problem) => problem.code));
   for (const issue of structure.issues) {
     if (existingCodes.has(issue.code) && !issue.code.startsWith('PARAGRAFO_')) continue;
