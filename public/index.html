@@ -172,40 +172,52 @@
     </header>
 
     <div class="workbench" id="workbench">
-      <aside class="sidebar" id="sidebar" aria-label="Redações e tema">
+      <nav class="activity-bar" id="activityBar" aria-label="Barra de atividades">
+        <div class="activity-group activity-top">
+          <button class="activity-btn active" data-activity="explorer" type="button" title="Arquivos (Ctrl+Shift+E)"
+            aria-label="Arquivos" aria-controls="sidebar" aria-pressed="true"><span data-icon="files"></span></button>
+          <button class="activity-btn" data-activity="library" type="button" title="Biblioteca" aria-label="Biblioteca"
+            aria-controls="sidebar" aria-pressed="false"><span data-icon="bookOpen"></span></button>
+        </div>
+        <div class="activity-group activity-bottom">
+          <button class="activity-btn" data-activity="profile" type="button" title="Perfil" aria-label="Perfil"
+            aria-haspopup="dialog" aria-pressed="false"><span data-icon="user"></span></button>
+          <button class="activity-btn" data-activity="settings" type="button" title="Configurações (Ctrl+,)"
+            aria-label="Configurações" aria-haspopup="dialog" aria-pressed="false"><span data-icon="gear"></span></button>
+        </div>
+      </nav>
+
+      <aside class="sidebar" id="sidebar" aria-label="Explorador de arquivos">
         <section class="sidebar-view" data-view="explorer">
           <div class="sidebar-header">
             <span>REDAÇÕES</span>
-            <button class="icon-btn" id="newEssayBtn" title="Nova redação (Ctrl+N)"><span data-icon="plus"></span></button>
+            <button class="icon-btn" id="newEssayBtn" title="Nova redação (Ctrl+N)" aria-label="Nova redação"><span
+                data-icon="plus"></span></button>
           </div>
           <div class="sidebar-section sidebar-section-files">
             <div id="fileTree" class="file-tree"></div>
           </div>
-
-          <div class="sidebar-header sidebar-header-theme">
-            <span>TEMA</span>
-            <button class="icon-btn" id="refreshThemesBtn" title="Recarregar temas"><span data-icon="refresh"></span></button>
+        </section>
+        <section class="sidebar-view hidden" data-view="library" aria-label="Biblioteca">
+          <div class="sidebar-header">
+            <span>BIBLIOTECA</span>
           </div>
-          <div class="sidebar-section sidebar-section-theme">
-            <div id="currentThemeLabel" class="current-theme"></div>
-            <div id="themeList" class="theme-list"></div>
-          </div>
-          <div class="sidebar-section">
-            <div class="section-title">TEMA PERSONALIZADO</div>
-            <input id="customThemeInput" class="text-input" maxlength="180" placeholder="Digite um tema..." />
-            <button id="applyCustomThemeBtn" class="btn btn-ghost btn-block">Usar tema personalizado</button>
+          <div class="sidebar-section sidebar-section-library">
+            <div id="libraryList" class="library-list"></div>
           </div>
         </section>
       </aside>
 
       <div class="resize-handle resize-handle-left" id="sidebarResize" role="separator" aria-orientation="vertical"
-        aria-label="Redimensionar redações e tema" tabindex="0" title="Arraste para redimensionar (duplo clique restaura)"></div>
+        aria-label="Redimensionar barra lateral" aria-controls="sidebar" aria-valuemin="200" aria-valuemax="560"
+        aria-valuenow="260" tabindex="0"
+        title="Arraste para redimensionar (setas ajustam, Home ou duplo clique restaura)"></div>
 
       <main class="editor-group">
         <div class="editor-header" id="editorHeader">
-          <div class="tabs" id="tabs" role="tablist" aria-label="Redações abertas"></div>
+          <div class="tabs" id="tabs" role="tablist" aria-label="Redações e biblioteca"></div>
+          <div class="essay-context hidden" id="essayContext" aria-live="polite"></div>
           <div class="editor-header-actions">
-            <select id="stageSelect" class="mini-select" title="Etapa da redação"></select>
             <button id="verifyBtn" class="btn btn-primary" title="Verificar com tutor (Ctrl+Enter)"><span
                 data-icon="play"></span> Verificar com tutor</button>
           </div>
@@ -219,7 +231,7 @@
         <div class="empty-card">
           <div class="empty-logo">1000</div>
           <h2>Comece sua redação</h2>
-          <p id="emptyHint">Escolha um tema e uma etapa para abrir um novo arquivo de redação.</p>
+          <p id="emptyHint">Crie uma nova redação e escolha o tema e o formato na janela de criação.</p>
           <div class="empty-actions">
             <button id="emptyNewEssayBtn" class="btn btn-primary"><span data-icon="plus"></span> Nova
               redação</button>
@@ -262,8 +274,12 @@
       </div>
     </div>
 
+          <article class="library-reader hidden" id="libraryReader" aria-label="Conteúdo da biblioteca"></article>
+
           <div class="panel-resize-handle" id="panelResize" role="separator" aria-orientation="horizontal"
-            aria-label="Redimensionar painel inferior" tabindex="0" title="Arraste para redimensionar o painel"></div>
+            aria-label="Redimensionar painel inferior" aria-controls="bottomPanel" aria-valuemin="120"
+            aria-valuemax="520" aria-valuenow="190" tabindex="0"
+            title="Arraste para redimensionar (setas ajustam, Home ou duplo clique restaura)"></div>
 
           <div class="bottom-panel collapsed" id="bottomPanel">
             <div class="panel-header">
@@ -290,59 +306,37 @@
       </main>
 
       <div class="resize-handle resize-handle-right" id="chatResize" role="separator" aria-orientation="vertical"
-        aria-label="Redimensionar tutor" tabindex="0" title="Arraste para redimensionar (duplo clique restaura)"></div>
+        aria-label="Redimensionar tutor" aria-controls="chatPanel" aria-valuemin="280" aria-valuemax="640"
+        aria-valuenow="340" tabindex="0"
+        title="Arraste para redimensionar (setas ajustam, Home ou duplo clique restaura)"></div>
 
-      <aside class="chat-panel" id="chatPanel">
+      <aside class="chat-panel" id="chatPanel" aria-label="Chat com o tutor socrático">
         <div class="chat-header">
-          <div class="chat-title"><span class="status-dot"></span> Tutor Socrático</div>
+          <div class="chat-title" title="Chat com o tutor socrático"><span class="status-dot"></span> Chat</div>
           <div class="chat-actions">
-            <select id="helpLevelSelect" class="help-select" title="Nível de ajuda do tutor">
+            <select id="helpLevelSelect" class="help-select" title="Nível de ajuda do tutor"
+              aria-label="Nível de ajuda do tutor">
               <option value="1" title="Ajuda 1 · perguntas">Ajuda 1</option>
               <option value="2" title="Ajuda 2 · pistas">Ajuda 2</option>
               <option value="3" title="Ajuda 3 · explicação">Ajuda 3</option>
               <option value="4" title="Ajuda 4 · exemplo">Ajuda 4</option>
             </select>
-            <button class="icon-btn" id="tutorMenuBtn" type="button" title="Ações do tutor" aria-haspopup="menu"
-              aria-expanded="false"><span data-icon="more"></span></button>
-            <button class="icon-btn" id="newChatBtn" title="Nova conversa"><span data-icon="refresh"></span></button>
-            <button class="icon-btn" id="closeChatBtn" title="Fechar tutor"><span data-icon="close"></span></button>
-          </div>
-          <div id="tutorMenu" class="menu-dropdown tutor-menu hidden" role="menu" aria-label="Ações do tutor">
-            <button class="menu-item" data-quick="error" type="button">Explicar meu erro</button>
-            <button class="menu-item" data-quick="hint" type="button">Só uma pista</button>
-            <button class="menu-item" data-quick="paragraph" type="button">Revisar parágrafo</button>
-            <button class="menu-item" data-quick="thesis" type="button">Testar minha tese</button>
-            <div class="menu-divider"></div>
-            <button class="menu-item" id="helpMoreBtn" type="button">+ Ajuda (subir nível)</button>
-            <button class="menu-item" id="startLessonMenuBtn" type="button">Começar do zero</button>
-            <div class="menu-divider"></div>
-            <div class="menu-section-label">Sugestões</div>
-            <div id="chatSuggestions" class="menu-suggestions"></div>
+            <button class="icon-btn" id="newChatBtn" type="button" title="Nova conversa"
+              aria-label="Nova conversa"><span data-icon="plus"></span></button>
+            <button class="icon-btn" id="closeChatBtn" type="button" title="Fechar chat"
+              aria-label="Fechar chat"><span data-icon="close"></span></button>
           </div>
         </div>
         <div class="chat-stream" id="chatStream">
-      <div class="tutor-live hidden" id="tutorLive">
-        <div class="tutor-live-head">
-          <span class="tutor-live-dot"></span>
-          <span id="tutorLiveTitle">Tutor ao vivo</span>
-          <span class="tutor-live-focus" id="tutorLiveFocus"></span>
-        </div>
-        <div class="tutor-live-headline" id="tutorLiveHeadline"></div>
-        <div class="tutor-live-message" id="tutorLiveMessage"></div>
-        <div class="tutor-live-question" id="tutorLiveQuestion"></div>
-        <div class="tutor-live-actions">
-          <button id="tutorLiveGoBtn" class="ghost-btn" type="button">Ir para a linha</button>
-          <button id="tutorLiveAskBtn" class="ghost-btn" type="button">Perguntar ao tutor</button>
-          <button id="tutorLiveDismissBtn" class="ghost-btn" type="button">Dispensar</button>
-        </div>
-      </div>
-          <div class="chat-messages" id="chatMessages"></div>
+          <div class="chat-messages" id="chatMessages" role="log" aria-live="polite"
+            aria-label="Histórico da conversa"></div>
         </div>
         <div class="chat-compose">
           <textarea id="chatInput" class="chat-input" rows="1" maxlength="1200"
-            placeholder="Pergunte ao tutor…"></textarea>
-          <button id="chatSendBtn" class="btn btn-primary chat-send" title="Enviar"><span
-              data-icon="send"></span></button>
+            placeholder="Pergunte ao tutor sobre a redação ou o trecho aberto…"
+            aria-label="Mensagem para o tutor"></textarea>
+          <button id="chatSendBtn" class="btn btn-primary chat-send" title="Enviar pergunta"
+            aria-label="Enviar pergunta"><span data-icon="send"></span></button>
         </div>
       </aside>
     </div>

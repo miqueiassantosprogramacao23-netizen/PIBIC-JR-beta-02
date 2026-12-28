@@ -54,6 +54,8 @@ function defaults() {
     essays: [],
     openEssayIds: [],
     activeEssayId: null,
+    openLibraryIds: [],
+    activeTabId: null,
     chatByEssay: {},
     ui: { view: 'explorer', sidebarCollapsed: false, chatOpen: true, sidebarWidth: 260, chatWidth: 340, panelHeight: 190, panelCollapsed: true }
   };
@@ -72,6 +74,8 @@ export function loadState() {
     };
     if (!Array.isArray(merged.essays)) merged.essays = [];
     if (!Array.isArray(merged.openEssayIds)) merged.openEssayIds = [];
+    if (!Array.isArray(merged.openLibraryIds)) merged.openLibraryIds = [];
+    if (merged.activeTabId == null || merged.activeTabId === '') merged.activeTabId = null;
     if (!merged.chatByEssay || typeof merged.chatByEssay !== 'object') merged.chatByEssay = {};
     return merged;
   } catch {

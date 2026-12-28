@@ -1,5 +1,6 @@
 import { escapeHtml } from './dom.js';
 import { countWords, estimateLines } from './lint.js';
+import { findTrechoRange, liveTutorProblemKey } from './live-tutor.js';
 
 const SEVERITY_RANK = { error: 0, warning: 1, info: 2 };
 
@@ -8,19 +9,34 @@ function rank(severity) {
 }
 
 export class EssayEditor {
-  constructor({ textarea, backdrop, minimap, onChange, onCursor }) {
+  constructor({
+    textarea,
+    backdrop,
+    minimap,
+    onChange,
+    onCursor,
+    onCompositionEnd,
+    onLiveTutorAction
+  }) {
     this.engine = 'light';
     this.textarea = textarea;
     this.backdrop = backdrop;
     this.minimap = minimap;
     this.onChange = onChange;
     this.onCursor = onCursor;
+    this.onCompositionEnd = onCompositionEnd;
+    this.onLiveTutorAction = onLiveTutorAction;
     this.value = '';
     this.problems = [];
     this.lineEls = [];
     this.activeLine = 1;
     this.minimapEnabled = true;
     this.wordWrap = true;
+    this.composing = false;
+    this.ignoredKeys = new Set();
+    this.liveTutor = null;
+    this.liveCard = null;
+    this.liveCardRefs = null;
     this._cleanup = [];
     this.bind();
     this.observe();
@@ -53,6 +69,24 @@ export class EssayEditor {
     });
     on(this.textarea, 'select', cursorEvent);
     on(this.textarea, 'focus', cursorEvent);
+    on(this.textarea, 'keydown', (event) => {
+      if (
+        event.key === 'Escape' &&
+        this.liveTutor &&
+        !this.liveTutor.hidden
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.closeLiveTutorCard();
+      }
+    });
+    on(this.textarea, 'compositionstart', () => {
+      this.composing = true;
+    });
+    on(this.textarea, 'compositionend', () => {
+      this.composing = false;
+      this.onCompositionEnd?.();
+    });
     on(document, 'selectionchange', () => {
       if (document.activeElement === this.textarea) cursorEvent();
     });
@@ -73,7 +107,9 @@ export class EssayEditor {
   }
 
   setValue(text, { focus = false, cursorAtEnd = false } = {}) {
-    this.value = String(text ?? '');
+    const next = String(text ?? '');
+    if (next !== this.value) this.clearLiveTutor();
+    this.value = next;
     this.textarea.value = this.value;
     if (cursorAtEnd) {
       const end = this.value.length;
@@ -163,6 +199,38 @@ export class EssayEditor {
   layout() {
     this.syncDimensions();
     this.drawMinimap();
+    this.positionLiveCard();
+  }
+
+  getCursorOffset() {
+    return this.textarea.selectionStart ?? this.value.length;
+  }
+
+  isComposing() {
+    return Boolean(this.composing);
+  }
+
+  getVisibleLineRange() {
+    const lines = this.lineEls || [];
+    if (!lines.length || !this.textarea.clientHeight) {
+      return { startLine: 1, endLine: Math.max(1, this.value.split('\n').length) };
+    }
+    const top = this.textarea.scrollTop;
+    const bottom = top + this.textarea.clientHeight;
+    let startLine = 1;
+    let endLine = lines.length;
+    let foundStart = false;
+    for (let i = 0; i < lines.length; i += 1) {
+      const el = lines[i];
+      const lineTop = el.offsetTop;
+      const lineBottom = lineTop + el.offsetHeight;
+      if (!foundStart && lineBottom >= top) {
+        startLine = i + 1;
+        foundStart = true;
+      }
+      if (lineTop <= bottom) endLine = i + 1;
+    }
+    return { startLine, endLine };
   }
 
   findNext(query, { backward = false, caseSensitive = false } = {}) {
@@ -246,11 +314,199 @@ export class EssayEditor {
     this.resizeObserver?.disconnect();
     for (const cleanup of this._cleanup || []) cleanup();
     this._cleanup = [];
+    this.clearLiveTutor();
+    this.liveCard?.remove?.();
+    this.liveCard = null;
   }
 
-  setProblems(problems) {
+  setProblems(problems, { ignoredKeys = null } = {}) {
     this.problems = Array.isArray(problems) ? problems : [];
+    this.ignoredKeys = ignoredKeys instanceof Set ? ignoredKeys : new Set(ignoredKeys || []);
     this.render();
+    if (this.liveTutor) {
+      const activeKey = this.liveTutor.key;
+      const match = this.ignoredKeys.has(activeKey)
+        ? null
+        : this.problems.find((problem) => liveTutorProblemKey(problem) === activeKey);
+      const info = match
+        ? findTrechoRange(this.getValue(), match.trecho, { line: match.line })
+        : null;
+      if (!match || !info) {
+        this.clearLiveTutor();
+      } else {
+        this.liveTutor.problemId = match.id;
+        this.liveTutor.problem = { ...match, line: info.line };
+        this.liveTutor.line = info.line;
+        this.renderLiveCard();
+        this.positionLiveCard();
+      }
+    }
+  }
+
+  /* Tutor ao vivo no editor leve (fallback do Monaco) */
+
+  ensureLiveCard() {
+    if (this.liveCard) return this.liveCard;
+    const doc = document;
+    const root = doc.createElement('div');
+    root.className = 'live-tutor-widget live-tutor-fallback hidden';
+    root.setAttribute('role', 'region');
+    root.setAttribute('aria-label', 'Sugestão do tutor ao vivo');
+
+    const head = doc.createElement('div');
+    head.className = 'live-tutor-widget-head';
+    const dot = doc.createElement('span');
+    dot.className = 'live-tutor-dot';
+    const kicker = doc.createElement('span');
+    kicker.className = 'live-tutor-kicker';
+    kicker.textContent = 'Tutor ao vivo';
+    const meta = doc.createElement('span');
+    meta.className = 'live-tutor-meta';
+    const esc = doc.createElement('span');
+    esc.className = 'live-tutor-esc';
+    esc.textContent = 'Esc';
+    head.append(dot, kicker, meta, esc);
+
+    const headline = doc.createElement('div');
+    headline.className = 'live-tutor-headline';
+    const row = (labelText) => {
+      const wrapper = doc.createElement('div');
+      wrapper.className = 'live-tutor-row';
+      const label = doc.createElement('span');
+      label.className = 'live-tutor-label';
+      label.textContent = labelText;
+      const value = doc.createElement('span');
+      value.className = 'live-tutor-value';
+      wrapper.append(label, value);
+      return { wrapper, value };
+    };
+    const errorRow = row('Erro');
+    const improvementRow = row('Como melhorar');
+
+    const actions = doc.createElement('div');
+    actions.className = 'live-tutor-actions';
+    const actionButton = (action, label) => {
+      const button = doc.createElement('button');
+      button.type = 'button';
+      button.className = 'ghost-btn';
+      button.dataset.liveAction = action;
+      button.textContent = label;
+      button.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        this.requestLiveAction(action);
+      });
+      return button;
+    };
+    actions.append(
+      actionButton('ask', 'Perguntar no chat'),
+      actionButton('ignore', 'Ignorar')
+    );
+
+    root.append(head, headline, errorRow.wrapper, improvementRow.wrapper, actions);
+    root.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        this.closeLiveTutorCard();
+      }
+    });
+    this.textarea.parentElement?.appendChild(root);
+    this.liveCard = root;
+    this.liveCardRefs = {
+      meta,
+      headline,
+      error: errorRow.value,
+      improvement: improvementRow.value
+    };
+    return root;
+  }
+
+  renderLiveCard() {
+    if (!this.liveTutor) return;
+    const card = this.ensureLiveCard();
+    const refs = this.liveCardRefs;
+    const data = this.liveTutor.card || {};
+    if (refs) {
+      refs.meta.textContent = [data.focus, this.liveTutor.line ? `Ln ${this.liveTutor.line}` : '']
+        .filter(Boolean)
+        .join(' · ');
+      refs.headline.textContent = data.headline || 'Ponto de atenção';
+      refs.error.textContent = data.error || '';
+      refs.improvement.textContent = [data.improvement, data.question].filter(Boolean).join(' ');
+    }
+    card.classList.toggle('hidden', Boolean(this.liveTutor.hidden));
+    this.positionLiveCard();
+  }
+
+  positionLiveCard() {
+    if (!this.liveCard || !this.liveTutor || this.liveTutor.hidden) return;
+    const lineEl = this.lineEls[this.liveTutor.line - 1];
+    if (!lineEl) return;
+    const lineTop = lineEl.offsetTop - this.textarea.scrollTop;
+    this.liveCard.style.left = '64px';
+    this.liveCard.style.right = '18px';
+    const height = this.liveCard.offsetHeight || 0;
+    this.liveCard.style.top = `${Math.max(6, lineTop - height - 10)}px`;
+  }
+
+  setLiveTutor({ key = '', problem = null, card = null } = {}) {
+    if (!problem?.trecho || !card) {
+      this.clearLiveTutor();
+      return false;
+    }
+    const info = findTrechoRange(this.getValue(), problem.trecho, { line: problem.line });
+    if (!info) {
+      this.clearLiveTutor();
+      return false;
+    }
+    const nextKey = key || liveTutorProblemKey(problem);
+    this.liveTutor = {
+      key: nextKey,
+      problemId: problem.id || null,
+      problem: { ...problem, line: info.line },
+      card: { ...card, key: nextKey, line: info.line },
+      line: info.line,
+      hidden: false
+    };
+    this.renderLiveCard();
+    return true;
+  }
+
+  updateLiveTutorCard(card) {
+    if (!this.liveTutor || !card) return;
+    this.liveTutor.card = { ...card, key: this.liveTutor.key, line: this.liveTutor.line };
+    this.renderLiveCard();
+  }
+
+  closeLiveTutorCard() {
+    if (!this.liveTutor || this.liveTutor.hidden) return false;
+    this.liveTutor.hidden = true;
+    this.liveCard?.classList.add('hidden');
+    return true;
+  }
+
+  dismissLiveTutorCard() {
+    return this.closeLiveTutorCard();
+  }
+
+  clearLiveTutor() {
+    this.liveTutor = null;
+    this.liveCard?.classList.add('hidden');
+  }
+
+  requestLiveAction(action) {
+    const live = this.liveTutor;
+    if (!live) return;
+    this.onLiveTutorAction?.({
+      action,
+      key: live.key,
+      problemId: live.problemId,
+      line: live.line,
+      code: live.problem?.code,
+      trecho: live.problem?.trecho,
+      message: live.problem?.message
+    });
   }
 
   setFontSize(px) {
@@ -303,6 +559,7 @@ export class EssayEditor {
     const marksByLine = new Map();
 
     for (const problem of this.problems) {
+      if (this.ignoredKeys.has(liveTutorProblemKey(problem))) continue;
       const lineNumber = Number(problem.line);
       if (!Number.isFinite(lineNumber) || lineNumber < 1) continue;
       const current = highest.get(lineNumber);
@@ -340,6 +597,7 @@ export class EssayEditor {
     this.syncDimensions();
     this.syncScroll();
     this.drawMinimap();
+    this.positionLiveCard();
   }
 
   locateTrecho(lineText, trecho) {
@@ -428,6 +686,7 @@ export class EssayEditor {
     this.backdrop.scrollTop = this.textarea.scrollTop;
     this.backdrop.scrollLeft = this.textarea.scrollLeft;
     this.drawMinimap();
+    this.positionLiveCard();
   }
 
   handleMinimapPointer(event) {

@@ -11,6 +11,7 @@
 
 import { analyzeStructure } from './structure.js';
 import { countWords, estimateLines } from './lint.js';
+import { findTrechoRange, liveTutorProblemKey } from './live-tutor.js';
 
 const MONACO_VERSION = '0.52.2';
 const CDN = `https://cdn.jsdelivr.net/npm/monaco-editor@${MONACO_VERSION}/min/vs`;
@@ -90,6 +91,7 @@ let monacoLoaded = null;
 let languageConfigured = false;
 let providersRegistered = false;
 let tutorHandler = null;
+const liveTutorByModelUri = new Map();
 let knowledge = {
   connectives: fallbackConnectives,
   repertorios: null,
@@ -311,48 +313,121 @@ export function configureRedacaoLanguage(monaco) {
   registerProviders(monaco);
 }
 
+function overlapsRange(marker, range) {
+  if (!marker || !range) return false;
+  if (marker.endLineNumber < range.startLineNumber || marker.startLineNumber > range.endLineNumber) {
+    return false;
+  }
+  if (marker.endLineNumber === range.startLineNumber && marker.endColumn < range.startColumn) {
+    return false;
+  }
+  if (marker.startLineNumber === range.endLineNumber && marker.startColumn > range.endColumn) {
+    return false;
+  }
+  return true;
+}
+
 function registerProviders(monaco) {
   if (providersRegistered) return;
   providersRegistered = true;
 
-  // Diagnósticos como ações de código (lâmpada do VS Code).
+  // Ações da lâmpada (code actions) do tutor ao vivo.
+  monaco.editor.registerCommand('redacao.tutorAskChat', (_accessor, payload) => {
+    tutorHandler?.({ ...(payload || {}), action: 'ask' });
+  });
+  monaco.editor.registerCommand('redacao.tutorIgnore', (_accessor, payload) => {
+    tutorHandler?.({ ...(payload || {}), action: 'ignore' });
+  });
+  // Compatibilidade com o comando antigo.
   monaco.editor.registerCommand('redacao.tutorHelp', (_accessor, payload) => {
-    tutorHandler?.(payload || {});
+    tutorHandler?.({ ...(payload || {}), action: 'ask' });
   });
 
   monaco.languages.registerCodeActionProvider('redacao', {
     provideCodeActions(model, range) {
-      const line = range.startLineNumber;
-      const markers = monaco.editor
-        .getModelMarkers({ resource: model.uri })
-        .filter((marker) => marker.startLineNumber === line);
-      const actions = markers.map((marker) => ({
-        title: `Tutor: ${marker.message.split('\n')[0]}`,
-        kind: 'quickfix',
-        command: {
-          id: 'redacao.tutorHelp',
-          title: 'Pedir ajuda ao tutor',
-          arguments: [{ line, code: marker.code, message: marker.message }]
-        }
-      }));
-      actions.push({
-        title: markers.length
-          ? 'Pedir ajuda ao tutor sobre esta linha'
-          : 'Pedir ao tutor uma pergunta socrática sobre esta linha',
-        kind: 'refactor',
-        command: {
-          id: 'redacao.tutorHelp',
-          title: 'Pedir ajuda ao tutor',
-          arguments: [{ line, code: markers[0]?.code || null, message: markers[0]?.message || null }]
-        }
-      });
-      return { actions, dispose() {} };
+      const uri = model.uri.toString();
+      const live = liveTutorByModelUri.get(uri);
+      const markers = monaco.editor.getModelMarkers({ resource: model.uri });
+      const lines = {
+        startLineNumber: range.startLineNumber,
+        startColumn: 1,
+        endLineNumber: range.endLineNumber,
+        endColumn: Number.MAX_SAFE_INTEGER
+      };
+      const liveOnRange = live ? overlapsRange(live.range, lines) : false;
+      const markerOnRange =
+        markers.find((marker) => overlapsRange(marker, lines)) || null;
+      if (!liveOnRange && !markerOnRange) return { actions: [], dispose() {} };
+
+      const activeLive = liveOnRange ? live : null;
+      const marker = activeLive
+        ? markers.find((item) => overlapsRange(item, activeLive.range)) || null
+        : markerOnRange;
+      const line = activeLive ? activeLive.line : range.startLineNumber;
+      const payload = activeLive
+        ? {
+            key: activeLive.key,
+            problemId: activeLive.problemId,
+            line: activeLive.line,
+            code: activeLive.problem?.code,
+            trecho: activeLive.problem?.trecho,
+            message: activeLive.problem?.message
+          }
+        : {
+            key: marker?.code ? String(marker.code) : `${line}:${marker?.message || ''}`,
+            line,
+            code: marker?.code,
+            message: marker?.message
+          };
+
+      return {
+        actions: [
+          {
+            title: 'Perguntar no chat',
+            kind: 'quickfix',
+            isPreferred: true,
+            command: {
+              id: 'redacao.tutorAskChat',
+              title: 'Perguntar no chat',
+              arguments: [payload]
+            }
+          },
+          {
+            title: 'Ignorar',
+            kind: 'quickfix',
+            command: {
+              id: 'redacao.tutorIgnore',
+              title: 'Ignorar',
+              arguments: [payload]
+            }
+          }
+        ],
+        dispose() {}
+      };
     }
   });
 
-  // Hover mostra o diagnóstico completo + dica.
+  // Hover sobre o sublinhado reabre o conteúdo do tutor ao vivo.
   monaco.languages.registerHoverProvider('redacao', {
     provideHover(model, position) {
+      const uri = model.uri.toString();
+      const live = liveTutorByModelUri.get(uri);
+      const point = {
+        startLineNumber: position.lineNumber,
+        startColumn: position.column,
+        endLineNumber: position.lineNumber,
+        endColumn: position.column
+      };
+      if (live && overlapsRange(point, live.range)) {
+        const contents = [{ value: `**${live.card.headline}**` }];
+        if (live.card.trecho) contents.push({ value: `Trecho: “${live.card.trecho}”` });
+        if (live.card.error) contents.push({ value: `**Erro:** ${live.card.error}` });
+        if (live.card.improvement) {
+          contents.push({ value: `**Como melhorar:** ${live.card.improvement}` });
+        }
+        return { contents };
+      }
+
       const markers = monaco.editor
         .getModelMarkers({ resource: model.uri })
         .filter(
@@ -489,17 +564,143 @@ function markerSeverity(monaco, severity) {
 
 function markerRangeFor(model, monaco, problem) {
   if (!problem?.trecho) return null;
-  const clean = String(problem.trecho).trim();
-  if (!clean) return null;
-  // Busca no texto completo do modelo para localizar o trecho exato mesmo
-  // quando o aluno quebra o parágrafo em várias linhas.
-  const source = model.getValue();
-  const exact = source.indexOf(clean);
-  const index = exact >= 0 ? exact : source.toLowerCase().indexOf(clean.toLowerCase());
-  if (index < 0) return null;
-  const start = model.getPositionAt(index);
-  const end = model.getPositionAt(index + clean.length);
+  // Localiza o trecho exato, priorizando a linha indicada para não sublinhar
+  // outra ocorrência igual no meio do texto.
+  const info = findTrechoRange(model.getValue(), problem.trecho, { line: problem.line });
+  if (!info) return null;
+  const start = model.getPositionAt(info.start);
+  const end = model.getPositionAt(info.end);
   return new monaco.Range(start.lineNumber, start.column, end.lineNumber, end.column);
+}
+
+class LiveTutorContentWidget {
+  constructor({ monaco, getCard, onAsk, onIgnore, onClose }) {
+    this.monaco = monaco;
+    this.getCard = getCard;
+    this.onAsk = onAsk;
+    this.onIgnore = onIgnore;
+    this.onClose = onClose;
+    this.card = null;
+    this.line = 1;
+    this.domNode = null;
+    this.refs = null;
+  }
+
+  getId() {
+    return 'redacao.liveTutor';
+  }
+
+  getDomNode() {
+    if (!this.domNode) this.create();
+    this.sync();
+    return this.domNode;
+  }
+
+  getPosition() {
+    const line = Math.max(1, Number(this.line) || 1);
+    return {
+      position: { lineNumber: line, column: 1 },
+      preference: [this.monaco.editor.ContentWidgetPositionPreference.ABOVE]
+    };
+  }
+
+  setCard(card, line) {
+    this.card = card;
+    this.line = Math.max(1, Number(line) || 1);
+    if (this.domNode) this.sync();
+  }
+
+  create() {
+    const doc = document;
+    const root = doc.createElement('div');
+    root.className = 'live-tutor-widget';
+    root.setAttribute('role', 'region');
+    root.setAttribute('aria-label', 'Sugestão do tutor ao vivo');
+    root.addEventListener('pointerdown', (event) => event.stopPropagation());
+    root.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        this.onClose?.();
+      }
+    });
+
+    const head = doc.createElement('div');
+    head.className = 'live-tutor-widget-head';
+    const dot = doc.createElement('span');
+    dot.className = 'live-tutor-dot';
+    const kicker = doc.createElement('span');
+    kicker.className = 'live-tutor-kicker';
+    kicker.textContent = 'Tutor ao vivo';
+    const meta = doc.createElement('span');
+    meta.className = 'live-tutor-meta';
+    const esc = doc.createElement('span');
+    esc.className = 'live-tutor-esc';
+    esc.textContent = 'Esc';
+    head.append(dot, kicker, meta, esc);
+
+    const headline = doc.createElement('div');
+    headline.className = 'live-tutor-headline';
+
+    const row = (labelText) => {
+      const wrapper = doc.createElement('div');
+      wrapper.className = 'live-tutor-row';
+      const label = doc.createElement('span');
+      label.className = 'live-tutor-label';
+      label.textContent = labelText;
+      const value = doc.createElement('span');
+      value.className = 'live-tutor-value';
+      wrapper.append(label, value);
+      return { wrapper, value };
+    };
+    const errorRow = row('Erro');
+    const improvementRow = row('Como melhorar');
+
+    const actions = doc.createElement('div');
+    actions.className = 'live-tutor-actions';
+    const ask = doc.createElement('button');
+    ask.type = 'button';
+    ask.className = 'ghost-btn';
+    ask.dataset.liveAction = 'ask';
+    ask.textContent = 'Perguntar no chat';
+    ask.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      this.onAsk?.();
+    });
+    const ignore = doc.createElement('button');
+    ignore.type = 'button';
+    ignore.className = 'ghost-btn';
+    ignore.dataset.liveAction = 'ignore';
+    ignore.textContent = 'Ignorar';
+    ignore.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      this.onIgnore?.();
+    });
+    actions.append(ask, ignore);
+
+    root.append(head, headline, errorRow.wrapper, improvementRow.wrapper, actions);
+    this.domNode = root;
+    this.refs = {
+      meta,
+      headline,
+      error: errorRow.value,
+      improvement: improvementRow.value
+    };
+    this.sync();
+  }
+
+  sync() {
+    const card = this.card || this.getCard?.();
+    if (!card || !this.refs) return;
+    const meta = [card.focus, card.line ? `Ln ${card.line}` : ''].filter(Boolean).join(' · ');
+    this.refs.meta.textContent = meta;
+    this.refs.headline.textContent = card.headline || 'Ponto de atenção';
+    this.refs.error.textContent = card.error || '';
+    const improvement = [card.improvement, card.question].filter(Boolean).join(' ');
+    this.refs.improvement.textContent = improvement;
+  }
 }
 
 export class MonacoEssayEditor {
@@ -509,6 +710,7 @@ export class MonacoEssayEditor {
     value = '',
     onChange,
     onCursor,
+    onCompositionEnd,
     fontSize = 15,
     minimap = true,
     wordWrap = true,
@@ -519,8 +721,12 @@ export class MonacoEssayEditor {
     this.monaco = monaco;
     this.onChange = onChange;
     this.onCursor = onCursor;
+    this.onCompositionEnd = onCompositionEnd;
     this.silent = false;
+    this.composing = false;
     this.problems = [];
+    this.liveTutor = null;
+    this.liveWidgetAttached = false;
     this.minimapEnabled = Boolean(minimap);
     this.wordWrap = Boolean(wordWrap);
 
@@ -577,6 +783,51 @@ export class MonacoEssayEditor {
       if (!this.silent) this.emitCursor();
     });
 
+    this.liveWidget = new LiveTutorContentWidget({
+      monaco,
+      getCard: () => this.liveTutor?.card,
+      onAsk: () => this.requestLiveAction('ask'),
+      onIgnore: () => this.requestLiveAction('ignore'),
+      onClose: () => this.closeLiveTutorCard()
+    });
+
+    if (typeof this.editor.onDidCompositionStart === 'function') {
+      this.editor.onDidCompositionStart(() => {
+        this.composing = true;
+      });
+      this.editor.onDidCompositionEnd(() => {
+        this.composing = false;
+        this.onCompositionEnd?.();
+      });
+    }
+
+    this.editor.onKeyDown((event) => {
+      if (
+        event.keyCode === monaco.KeyCode.Escape &&
+        this.liveTutor &&
+        !this.liveTutor.hidden
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.closeLiveTutorCard();
+      }
+    });
+
+    // Hover no trecho sublinhado reabre a caixa depois de Esc. Não move o
+    // cursor nem foca o editor: apenas atualiza o widget de conteúdo.
+    this.editor.onMouseMove((event) => {
+      const live = this.liveTutor;
+      if (!live?.range) return;
+      const position = event.target?.position;
+      const over = Boolean(position && live.range.containsPosition(position));
+      live.pointerOver = over;
+      if (over) {
+        if (live.hidden && live.hoverArmed) this.showLiveTutorWidget();
+      } else if (live.hidden) {
+        live.hoverArmed = true;
+      }
+    });
+
     this.setProblems([]);
   }
 
@@ -587,6 +838,7 @@ export class MonacoEssayEditor {
   setValue(text, { focus = false, cursorAtEnd = true } = {}) {
     const value = String(text ?? '');
     if (this.model.getValue() !== value) {
+      this.clearLiveTutor();
       this.silent = true;
       this.model.setValue(value);
       this.silent = false;
@@ -607,10 +859,12 @@ export class MonacoEssayEditor {
     if (focus) this.editor.focus();
   }
 
-  setProblems(problems) {
+  setProblems(problems, { ignoredKeys = null } = {}) {
     this.problems = Array.isArray(problems) ? problems : [];
+    const ignored = ignoredKeys instanceof Set ? ignoredKeys : new Set(ignoredKeys || []);
     const ranged = [];
     for (const problem of this.problems) {
+      if (ignored.has(liveTutorProblemKey(problem))) continue;
       const range = markerRangeFor(this.model, this.monaco, problem);
       if (!range) continue;
       ranged.push({
@@ -627,6 +881,177 @@ export class MonacoEssayEditor {
       });
     }
     this.monaco.editor.setModelMarkers(this.model, 'redacao', ranged);
+
+    // Se o aviso ativo foi corrigido (ou o trecho mudou), ele some na hora.
+    if (this.liveTutor) {
+      const activeKey = this.liveTutor.key;
+      const match = ignored.has(activeKey)
+        ? null
+        : this.problems.find((problem) => liveTutorProblemKey(problem) === activeKey);
+      const info = match
+        ? findTrechoRange(this.model.getValue(), match.trecho, { line: match.line })
+        : null;
+      if (!match || !info) {
+        this.clearLiveTutor();
+      } else {
+        const start = this.model.getPositionAt(info.start);
+        const end = this.model.getPositionAt(info.end);
+        const range = new this.monaco.Range(
+          start.lineNumber,
+          start.column,
+          end.lineNumber,
+          end.column
+        );
+        this.liveTutor.range = range;
+        this.liveTutor.line = info.line;
+        this.liveTutor.problemId = match.id;
+        this.liveTutor.problem = { ...match, line: info.line };
+        liveTutorByModelUri.set(this.model.uri.toString(), {
+          key: activeKey,
+          problemId: match.id,
+          problem: this.liveTutor.problem,
+          card: this.liveTutor.card,
+          range,
+          line: info.line
+        });
+        if (this.liveWidgetAttached && this.liveWidget) {
+          this.liveWidget.setCard(this.liveTutor.card, info.line);
+          this.editor.layoutContentWidget(this.liveWidget);
+        }
+      }
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Tutor ao vivo (markers, hover, content widget e code actions)       */
+  /* ------------------------------------------------------------------ */
+
+  setLiveTutor({ key = '', problem = null, card = null } = {}) {
+    if (!problem?.trecho || !card) {
+      this.clearLiveTutor();
+      return false;
+    }
+    const info = findTrechoRange(this.model.getValue(), problem.trecho, {
+      line: problem.line
+    });
+    if (!info) {
+      this.clearLiveTutor();
+      return false;
+    }
+    const start = this.model.getPositionAt(info.start);
+    const end = this.model.getPositionAt(info.end);
+    const range = new this.monaco.Range(
+      start.lineNumber,
+      start.column,
+      end.lineNumber,
+      end.column
+    );
+    const nextKey = key || liveTutorProblemKey(problem);
+    this.liveTutor = {
+      key: nextKey,
+      problemId: problem.id || null,
+      problem: { ...problem, line: info.line },
+      card: { ...card, key: nextKey, line: info.line },
+      line: info.line,
+      range,
+      hidden: false,
+      hoverArmed: true,
+      pointerOver: false
+    };
+    liveTutorByModelUri.set(this.model.uri.toString(), {
+      key: nextKey,
+      problemId: this.liveTutor.problemId,
+      problem: this.liveTutor.problem,
+      card: this.liveTutor.card,
+      range,
+      line: info.line
+    });
+    this.liveWidget.setCard(this.liveTutor.card, info.line);
+    this.showLiveTutorWidget();
+    return true;
+  }
+
+  updateLiveTutorCard(card) {
+    if (!this.liveTutor || !card) return;
+    this.liveTutor.card = { ...card, key: this.liveTutor.key, line: this.liveTutor.line };
+    liveTutorByModelUri.set(this.model.uri.toString(), {
+      key: this.liveTutor.key,
+      problemId: this.liveTutor.problemId,
+      problem: this.liveTutor.problem,
+      card: this.liveTutor.card,
+      range: this.liveTutor.range,
+      line: this.liveTutor.line
+    });
+    this.liveWidget?.setCard(this.liveTutor.card, this.liveTutor.line);
+    if (this.liveWidgetAttached) this.editor.layoutContentWidget(this.liveWidget);
+  }
+
+  showLiveTutorWidget() {
+    if (!this.liveTutor || !this.liveWidget) return;
+    this.liveWidget.setCard(this.liveTutor.card, this.liveTutor.line);
+    if (!this.liveWidgetAttached) {
+      this.editor.addContentWidget(this.liveWidget);
+      this.liveWidgetAttached = true;
+    }
+    this.editor.layoutContentWidget(this.liveWidget);
+    this.liveTutor.hidden = false;
+  }
+
+  closeLiveTutorCard() {
+    if (!this.liveTutor || this.liveTutor.hidden) return false;
+    this.liveTutor.hidden = true;
+    this.liveTutor.hoverArmed = !this.liveTutor.pointerOver;
+    if (this.liveWidgetAttached && this.liveWidget) {
+      this.editor.removeContentWidget(this.liveWidget);
+      this.liveWidgetAttached = false;
+    }
+    return true;
+  }
+
+  dismissLiveTutorCard() {
+    return this.closeLiveTutorCard();
+  }
+
+  clearLiveTutor() {
+    if (this.liveWidgetAttached && this.liveWidget) {
+      this.editor.removeContentWidget(this.liveWidget);
+      this.liveWidgetAttached = false;
+    }
+    this.liveTutor = null;
+    liveTutorByModelUri.delete(this.model.uri.toString());
+  }
+
+  requestLiveAction(action) {
+    const live = this.liveTutor;
+    if (!live) return;
+    tutorHandler?.({
+      action,
+      key: live.key,
+      problemId: live.problemId,
+      line: live.line,
+      code: live.problem?.code,
+      trecho: live.problem?.trecho,
+      message: live.problem?.message
+    });
+  }
+
+  getCursorOffset() {
+    const position = this.editor.getPosition();
+    if (!position) return this.getValue().length;
+    return this.model.getOffsetAt(position);
+  }
+
+  isComposing() {
+    return Boolean(this.composing);
+  }
+
+  getVisibleLineRange() {
+    const ranges = this.editor.getVisibleRanges?.() || [];
+    if (!ranges.length) return null;
+    return {
+      startLine: Math.min(...ranges.map((range) => range.startLineNumber)),
+      endLine: Math.max(...ranges.map((range) => range.endLineNumber))
+    };
   }
 
   setFontSize(px) {
@@ -749,6 +1174,7 @@ export class MonacoEssayEditor {
   }
 
   dispose() {
+    this.clearLiveTutor();
     this.editor.dispose();
     this.model.dispose();
   }

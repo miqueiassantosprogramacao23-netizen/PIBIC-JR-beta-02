@@ -225,10 +225,20 @@ function sanitizeData(value) {
     .replace(/```/g, 'ˋˋˋ')
     .replace(/<\/?redacao_aluno>/gi, '')
     .replace(/<\/?instrucoes>/gi, '')
+    .replace(/<\/?(?:linha_atual|trecho_selecionado|trecho_em_foco|duvida_aluno)>/gi, '')
     .trim();
 }
 
-export function buildUserMessages({ history = [], essayText = '', question = '', etapa = 'completa' }) {
+export function buildUserMessages({
+  history = [],
+  essayText = '',
+  question = '',
+  etapa = 'completa',
+  currentLine = '',
+  selection = '',
+  activeTrecho = '',
+  activeLine = null
+}) {
   const trimmedHistory = history.slice(-4).map((item) => ({
     role: item.role,
     content: item.content
@@ -240,6 +250,21 @@ export function buildUserMessages({ history = [], essayText = '', question = '',
   );
   if (essayText && essayText.trim()) {
     parts.push(`<redacao_aluno etapa="${etapa}">\n${sanitizeData(essayText)}\n</redacao_aluno>`);
+  }
+  if (currentLine && String(currentLine).trim()) {
+    parts.push(`<linha_atual>\n${sanitizeData(String(currentLine)).slice(0, 500)}\n</linha_atual>`);
+  }
+  if (selection && String(selection).trim()) {
+    parts.push(
+      `<trecho_selecionado>\n${sanitizeData(String(selection)).slice(0, 600)}\n</trecho_selecionado>`
+    );
+  }
+  if (activeTrecho && String(activeTrecho).trim()) {
+    const line = Number(activeLine);
+    const attr = Number.isFinite(line) && line > 0 ? ` linha="${Math.trunc(line)}"` : '';
+    parts.push(
+      `<trecho_em_foco${attr}>\n${sanitizeData(String(activeTrecho)).slice(0, 600)}\n</trecho_em_foco>`
+    );
   }
   if (question && question.trim()) {
     parts.push(`<duvida_aluno>\n${sanitizeData(question).slice(0, 1200)}\n</duvida_aluno>`);

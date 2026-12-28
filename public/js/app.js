@@ -1,9 +1,24 @@
 import { icons } from './icons.js';
+import { LIBRARY_ARTICLES, getLibraryArticle } from './library.js';
+import {
+  LAYOUT_LIMITS,
+  PANEL_LIMITS,
+  clampPanelWidthWithOther,
+  fitSidePanels,
+  clampPanelHeightValue
+} from './layout.js';
 import { api } from './api.js';
 import { escapeHtml, escapeAttr, debounce, formatTime, formatDate } from './dom.js';
 import { createEssayEditor } from './editor.js';
 import { analyzeStructure, structureChecklist, isIntroductionOnly, roleLabel } from './structure.js';
-import { buildLocalCoach, coachToText, coachForProblem, pickFocusProblem } from './coach.js';
+import { buildLocalCoach, coachForProblem, pickFocusProblem } from './coach.js';
+import {
+  planLiveTutorCheck,
+  selectLiveTutorProblem,
+  buildLiveTutorCard,
+  liveTutorProblemKey,
+  findTrechoRange
+} from './live-tutor.js';
 import { diffLines, diffStats, unifiedDiffText } from './diff.js';
 import { runTerminalCommand } from './terminal.js';
 import {
@@ -123,6 +138,9 @@ let currentCoach = null;
 let currentAiCoach = null;
 let currentAiCoachKey = '';
 let dismissedCoachKey = null;
+let liveTutorTimer = null;
+let activeLiveTutorKey = '';
+const ignoredLiveKeys = new Set();
 let lastProactiveKey = null;
 let proactiveTimer = null;
 let nudgeHideTimer = null;
@@ -143,6 +161,10 @@ let terminalHistoryIndex = -1;
 let searchCaseSensitive = false;
 let pendingChord = false;
 let chordTimer = null;
+let appliedLayoutWidths = {
+  sidebar: LAYOUT_LIMITS.sidebar.default,
+  chat: LAYOUT_LIMITS.chat.default
+};
 
 const persistSoon = debounce(() => persist(), 550);
 
@@ -214,6 +236,23 @@ function activeEssay() {
   return getActiveEssay(state);
 }
 
+function libraryTabId(id) {
+  return `library:${id}`;
+}
+
+function isLibraryTab(id) {
+  return typeof id === 'string' && id.startsWith('library:');
+}
+
+function activeLibraryArticle() {
+  if (!isLibraryTab(state.activeTabId)) return null;
+  return getLibraryArticle(state.activeTabId.slice('library:'.length));
+}
+
+function isLibraryActive() {
+  return Boolean(activeLibraryArticle());
+}
+
 function normalizeState() {
   if (!Array.isArray(state.essays)) state.essays = [];
   if (!state.chatByEssay || typeof state.chatByEssay !== 'object') state.chatByEssay = {};
@@ -234,6 +273,14 @@ function normalizeState() {
   state.openEssayIds = (Array.isArray(state.openEssayIds) ? state.openEssayIds : []).filter((id) =>
     validIds.has(id)
   );
+  const validLibraryIds = new Set(LIBRARY_ARTICLES.map((article) => article.id));
+  state.openLibraryIds = [
+    ...new Set(
+      (Array.isArray(state.openLibraryIds) ? state.openLibraryIds : []).filter((id) =>
+        validLibraryIds.has(id)
+      )
+    )
+  ];
 
   if (!validIds.has(state.activeEssayId)) state.activeEssayId = null;
   if (!state.activeEssayId) {
@@ -243,13 +290,25 @@ function normalizeState() {
   if (state.activeEssayId && !state.openEssayIds.includes(state.activeEssayId)) {
     state.openEssayIds.push(state.activeEssayId);
   }
+  const openTabIds = [
+    ...state.openEssayIds,
+    ...state.openLibraryIds.map((id) => `library:${id}`)
+  ];
+  if (typeof state.activeTabId !== 'string' || !openTabIds.includes(state.activeTabId)) {
+    state.activeTabId =
+      state.activeEssayId ||
+      (state.openLibraryIds.length
+        ? `library:${state.openLibraryIds[state.openLibraryIds.length - 1]}`
+        : null);
+  }
+  if (state.openEssayIds.includes(state.activeTabId)) state.activeEssayId = state.activeTabId;
   if (typeof state.ui.chatOpen !== 'boolean') state.ui.chatOpen = true;
   if (typeof state.ui.sidebarCollapsed !== 'boolean') state.ui.sidebarCollapsed = false;
   if (!Number.isFinite(Number(state.ui.sidebarWidth))) state.ui.sidebarWidth = 260;
   if (!Number.isFinite(Number(state.ui.chatWidth))) state.ui.chatWidth = 340;
   if (!Number.isFinite(Number(state.ui.panelHeight))) state.ui.panelHeight = 190;
   if (typeof state.ui.panelCollapsed !== 'boolean') state.ui.panelCollapsed = true;
-  if (!state.ui.view) state.ui.view = 'explorer';
+  if (!['explorer', 'library'].includes(state.ui.view)) state.ui.view = 'explorer';
   if (!state.ui.splitOpen) state.ui.splitOpen = false;
   if (!Array.isArray(state.openEssayIds)) state.openEssayIds = [];
   if (!Array.isArray(state.settings.extensions)) state.settings.extensions = [];
@@ -263,30 +322,31 @@ function normalizeState() {
   if (typeof state.settings.wordWrap !== 'boolean') state.settings.wordWrap = true;
 }
 
-const LAYOUT_LIMITS = {
-  sidebar: { min: 200, max: 560, default: 260 },
-  chat: { min: 280, max: 640, default: 340 },
-  minEditor: 320
-};
-
-const PANEL_LIMITS = { min: 120, max: 520, default: 190, minEditorHeight: 180 };
+function updateResizeHandleAria(handle, { min, max, now } = {}) {
+  if (!handle) return;
+  const value = Math.round(Number(now) || 0);
+  handle.setAttribute('aria-valuemin', String(Math.round(min)));
+  handle.setAttribute('aria-valuemax', String(Math.round(max)));
+  handle.setAttribute('aria-valuenow', String(value));
+  handle.setAttribute('aria-valuetext', `${value} pixels`);
+}
 
 function clampPanelWidth(kind, value) {
-  const limits = LAYOUT_LIMITS[kind];
   const workbench = $('workbench');
-  const fallback = Number.isFinite(Number(value)) && Number(value) > 0 ? Number(value) : limits.default;
-  if (!workbench) return Math.max(limits.min, Math.min(limits.max, Math.round(fallback)));
-  const other =
+  const otherWidth =
     kind === 'sidebar'
       ? state.ui.chatOpen
-        ? Number(state.ui.chatWidth) || LAYOUT_LIMITS.chat.default
+        ? appliedLayoutWidths.chat
         : 0
       : !state.ui.sidebarCollapsed
-        ? Number(state.ui.sidebarWidth) || LAYOUT_LIMITS.sidebar.default
+        ? appliedLayoutWidths.sidebar
         : 0;
-  const available = workbench.clientWidth - other - LAYOUT_LIMITS.minEditor;
-  const max = Math.max(limits.min, Math.min(limits.max, available));
-  return Math.max(limits.min, Math.min(max, Math.round(fallback)));
+  return clampPanelWidthWithOther(kind, value, {
+    otherWidth,
+    workbenchWidth: workbench?.clientWidth || 0,
+    activityWidth: $('activityBar')?.clientWidth || LAYOUT_LIMITS.activityDefault,
+    minEditor: LAYOUT_LIMITS.minEditor
+  });
 }
 
 function applyLayoutWidths() {
@@ -297,12 +357,69 @@ function applyLayoutWidths() {
     workbench.style.removeProperty('--chat-width');
     return;
   }
-  const sidebarWidth = clampPanelWidth('sidebar', state.ui.sidebarWidth);
-  const chatWidth = clampPanelWidth('chat', state.ui.chatWidth);
-  state.ui.sidebarWidth = sidebarWidth;
-  state.ui.chatWidth = chatWidth;
-  workbench.style.setProperty('--sidebar-width', `${sidebarWidth}px`);
-  workbench.style.setProperty('--chat-width', `${chatWidth}px`);
+  const widths = fitSidePanels({
+    sidebarWidth: state.ui.sidebarWidth,
+    chatWidth: state.ui.chatWidth,
+    sidebarVisible: !state.ui.sidebarCollapsed,
+    chatVisible: Boolean(state.ui.chatOpen),
+    workbenchWidth: workbench.clientWidth,
+    activityWidth: $('activityBar')?.clientWidth || LAYOUT_LIMITS.activityDefault,
+    minEditor: LAYOUT_LIMITS.minEditor
+  });
+  appliedLayoutWidths = widths;
+  workbench.style.setProperty('--sidebar-width', `${widths.sidebar}px`);
+  workbench.style.setProperty('--chat-width', `${widths.chat}px`);
+  updateResizeHandleAria($('sidebarResize'), {
+    min: LAYOUT_LIMITS.sidebar.min,
+    max: LAYOUT_LIMITS.sidebar.max,
+    now: widths.sidebar
+  });
+  updateResizeHandleAria($('chatResize'), {
+    min: LAYOUT_LIMITS.chat.min,
+    max: LAYOUT_LIMITS.chat.max,
+    now: widths.chat
+  });
+}
+
+function syncLayoutPreferencesToApplied() {
+  state.ui.sidebarWidth = appliedLayoutWidths.sidebar;
+  state.ui.chatWidth = appliedLayoutWidths.chat;
+}
+
+function updateActivityBar() {
+  const workbench = $('workbench');
+  const bar = $('activityBar');
+  if (!workbench || !bar) return;
+  const narrow = window.innerWidth <= 980;
+  const sidebarVisible = narrow
+    ? workbench.classList.contains('mobile-sidebar')
+    : !state.ui.sidebarCollapsed;
+  const activeView = state.ui.view === 'library' ? 'library' : 'explorer';
+  bar.querySelectorAll('[data-activity]').forEach((button) => {
+    const activity = button.dataset.activity;
+    if (activity === 'explorer' || activity === 'library') {
+      const active = sidebarVisible && activeView === activity;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    } else if (activity === 'profile' || activity === 'settings') {
+      const active = activeViewModal?.view === activity;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    }
+  });
+  const sidebar = $('sidebar');
+  if (sidebar) {
+    sidebar.setAttribute('aria-label', activeView === 'library' ? 'Biblioteca' : 'Explorador de arquivos');
+  }
+}
+
+function applySidebarView() {
+  const view = state.ui.view === 'library' ? 'library' : 'explorer';
+  state.ui.view = view;
+  document.querySelectorAll('#sidebar .sidebar-view').forEach((section) => {
+    section.classList.toggle('hidden', section.dataset.view !== view);
+  });
+  updateActivityBar();
 }
 
 function updateLayoutButtons() {
@@ -323,6 +440,50 @@ function updateLayoutButtons() {
     chatBtn.classList.toggle('active', chatVisible);
     chatBtn.setAttribute('aria-pressed', String(chatVisible));
   }
+  updateActivityBar();
+}
+
+function showSidebarView(view) {
+  const workbench = $('workbench');
+  if (!workbench) return;
+  state.ui.view = view === 'library' ? 'library' : 'explorer';
+  if (window.innerWidth <= 980) {
+    workbench.classList.add('mobile-sidebar');
+    if (state.ui.chatOpen) {
+      state.ui.chatOpen = false;
+      workbench.classList.add('chat-closed');
+    }
+  } else {
+    workbench.classList.remove('mobile-sidebar');
+    state.ui.sidebarCollapsed = false;
+    workbench.classList.remove('sidebar-collapsed');
+    applyLayoutWidths();
+  }
+  applySidebarView();
+  updateLayoutButtons();
+  persist();
+}
+
+function toggleSidebarView(view) {
+  const workbench = $('workbench');
+  if (!workbench) return;
+  const target = view === 'library' ? 'library' : 'explorer';
+  const narrow = window.innerWidth <= 980;
+  const sidebarVisible = narrow
+    ? workbench.classList.contains('mobile-sidebar')
+    : !state.ui.sidebarCollapsed;
+  if (sidebarVisible && state.ui.view === target) {
+    if (narrow) {
+      workbench.classList.remove('mobile-sidebar');
+    } else {
+      state.ui.sidebarCollapsed = true;
+      workbench.classList.add('sidebar-collapsed');
+    }
+    updateLayoutButtons();
+    persist();
+    return;
+  }
+  showSidebarView(target);
 }
 
 function toggleSidebar() {
@@ -334,6 +495,7 @@ function toggleSidebar() {
       state.ui.chatOpen = false;
       workbench.classList.add('chat-closed');
     }
+    if (opened) applySidebarView();
   } else {
     workbench.classList.remove('mobile-sidebar');
     state.ui.sidebarCollapsed = !state.ui.sidebarCollapsed;
@@ -353,9 +515,7 @@ function applyUiState() {
     Boolean(state.ui.sidebarCollapsed) && window.innerWidth > 980
   );
   workbench.classList.remove('mobile-sidebar');
-  document.querySelectorAll('#sidebar .sidebar-view').forEach((section) => {
-    section.classList.toggle('hidden', section.dataset.view !== 'explorer');
-  });
+  applySidebarView();
   const panel = $('bottomPanel');
   if (panel) panel.classList.toggle('collapsed', state.ui.panelCollapsed !== false);
   applyLayoutWidths();
@@ -970,17 +1130,23 @@ function passwordStrengthIssue(password) {
 }
 
 function updateEditorVisibility() {
-  const hasEssay = Boolean(activeEssay());
+  const libraryActive = isLibraryActive();
+  const hasEssay = Boolean(activeEssay()) && !libraryActive;
   const engine = editor?.engine === 'monaco' ? 'monaco' : 'light';
   const codeEditor = $('codeEditor');
   const monacoHost = $('monacoEditor');
   const minimap = $('minimap');
   const empty = $('editorEmpty');
-  empty?.classList.toggle('hidden', hasEssay);
+  const editorSplit = $('editorSplit');
+  const libraryReader = $('libraryReader');
+  editorSplit?.classList.toggle('hidden', libraryActive);
+  libraryReader?.classList.toggle('hidden', !libraryActive);
+  if (libraryActive) renderLibraryReader();
+  empty?.classList.toggle('hidden', hasEssay || libraryActive);
   codeEditor?.classList.toggle('hidden', !hasEssay || !editor || engine === 'monaco');
   monacoHost?.classList.toggle('hidden', !hasEssay || !editor || engine !== 'monaco');
   minimap?.classList.toggle('hidden', !hasEssay || !editor || engine === 'monaco' || !state.settings.minimap);
-  if (editor && typeof editor.layout === 'function') {
+  if (!libraryActive && editor && typeof editor.layout === 'function') {
     window.requestAnimationFrame(() => editor?.layout?.());
   }
 }
@@ -1009,6 +1175,8 @@ async function setupEditor({ announce = false } = {}) {
       wordWrap: state.settings.wordWrap !== false,
       onChange: handleEditorChange,
       onCursor: handleCursor,
+      onCompositionEnd: () => scheduleLiveTutorCheck(),
+      onLiveTutorAction: (payload) => handleMonacoTutorHelp(payload),
       onEngineFallback: (error) => {
         addOutput(`Monaco indisponível (${error.message}). Usando o editor leve.`, 'warn');
       }
@@ -1122,7 +1290,6 @@ async function refreshThemes() {
   } catch (error) {
     addOutput(`Não foi possível carregar os temas: ${error.message}`, 'warn');
   }
-  renderThemeList();
 }
 
 async function refreshHealth() {
@@ -1170,34 +1337,6 @@ function updateStatusOnline() {
       el.style.color = '#ffd0c8';
     }
   }
-}
-
-function renderThemeList() {
-  const el = $('themeList');
-  if (!el) return;
-  const essay = activeEssay();
-  const current = $('currentThemeLabel');
-  if (current) {
-    current.textContent = essay ? `Atual: ${essay.theme}` : 'Nenhuma redação ativa';
-    current.title = essay?.theme || '';
-  }
-  el.innerHTML = themes
-    .map((theme) => {
-      const active =
-        essay &&
-        ((essay.themeId && String(essay.themeId) === String(theme.id)) ||
-          (!essay.themeId && essay.theme === theme.titulo));
-      return `<button class="theme-card ${active ? 'active' : ''}" data-theme-id="${escapeAttr(
-        theme.id ?? ''
-      )}">
-          <span class="theme-card-top">
-            <span class="theme-year">${theme.ano_referencia || 'LIVRE'}</span>
-            <span class="theme-title">${escapeHtml(theme.titulo)}</span>
-          </span>
-          <span class="theme-axis">${escapeHtml(theme.eixo_tematico || '')}</span>
-        </button>`;
-    })
-    .join('');
 }
 
 function applySettings() {
@@ -1254,9 +1393,11 @@ function syncSettingsForm() {
 
 function renderAll() {
   renderFileTree();
+  renderLibraryList();
   renderTabs();
   renderToolbar();
-  renderThemeList();
+  renderEssayContext();
+  updateEditorVisibility();
   renderChat();
   refreshProblems();
   renderMetrics();
@@ -1296,25 +1437,105 @@ function renderFileTree() {
     .join('');
 }
 
+function renderLibraryList() {
+  const el = $('libraryList');
+  if (!el) return;
+  const activeId = activeLibraryArticle()?.id || null;
+  el.innerHTML = LIBRARY_ARTICLES.map((article) => {
+    const active = article.id === activeId;
+    return `<button class="library-item ${active ? 'active' : ''}" data-library-id="${escapeAttr(
+      article.id
+    )}" type="button" aria-current="${active ? 'page' : 'false'}">
+        <span class="library-item-icon">${icons.bookOpen}</span>
+        <span class="library-item-body">
+          <span class="library-item-title">${escapeHtml(article.title)}</span>
+          <span class="library-item-meta">${escapeHtml(article.category)} · ${article.minutes} min</span>
+        </span>
+      </button>`;
+  }).join('');
+}
+
+function libraryBlockHtml(block) {
+  if (!block) return '';
+  if (block.type === 'h') return `<h2>${escapeHtml(block.text)}</h2>`;
+  if (block.type === 'list') {
+    return `<ul>${(block.items || []).map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul>`;
+  }
+  if (block.type === 'note') {
+    return `<aside class="library-note"><strong>${escapeHtml(
+      block.title || 'Dica'
+    )}</strong><p>${escapeHtml(block.text || '')}</p></aside>`;
+  }
+  return `<p>${escapeHtml(block.text || '')}</p>`;
+}
+
+function renderLibraryReader() {
+  const el = $('libraryReader');
+  if (!el) return;
+  const article = activeLibraryArticle();
+  if (!article) {
+    el.dataset.articleId = '';
+    el.innerHTML = '';
+    return;
+  }
+  if (el.dataset.articleId === article.id) return;
+  el.dataset.articleId = article.id;
+  el.innerHTML = `<div class="library-article">
+      <header class="library-article-head">
+        <div class="library-article-kicker">
+          <span>${escapeHtml(article.category)}</span>
+          <span>·</span>
+          <span>${article.minutes} min de leitura</span>
+        </div>
+        <h1>${escapeHtml(article.title)}</h1>
+        <p class="library-article-summary">${escapeHtml(article.summary)}</p>
+      </header>
+      <div class="library-article-body">${(article.blocks || []).map(libraryBlockHtml).join('')}</div>
+    </div>`;
+  el.scrollTop = 0;
+}
+
 function renderTabs() {
   const el = $('tabs');
   if (!el) return;
-  const open = state.openEssayIds
-    .map((id) => state.essays.find((e) => e.id === id))
-    .filter(Boolean);
+  const tabs = [
+    ...state.openEssayIds
+      .map((id) => state.essays.find((e) => e.id === id))
+      .filter(Boolean)
+      .map((essay) => ({
+        kind: 'essay',
+        id: essay.id,
+        label: essay.fileName,
+        icon: icons.file
+      })),
+    ...(state.openLibraryIds || [])
+      .map((id) => getLibraryArticle(id))
+      .filter(Boolean)
+      .map((article) => ({
+        kind: 'library',
+        id: libraryTabId(article.id),
+        label: article.title,
+        icon: icons.bookOpen
+      }))
+  ];
 
-  if (open.length === 0) {
-    el.innerHTML = '<span class="tabs-empty">Nenhum arquivo aberto · Ctrl+N para começar</span>';
+  if (tabs.length === 0) {
+    el.innerHTML = '<span class="tabs-empty">Nenhuma aba aberta · Ctrl+N para começar</span>';
     return;
   }
 
-  el.innerHTML = open
-    .map((essay) => {
-      const active = essay.id === state.activeEssayId;
-      return `<div class="tab ${active ? 'active' : ''}" data-tab-id="${escapeAttr(essay.id)}" role="tab" tabindex="0">
-          ${icons.file}
-          <span class="tab-name">${escapeHtml(essay.fileName)}</span>
-          <button class="tab-close" data-close-id="${escapeAttr(essay.id)}" title="Fechar">${icons.close}</button>
+  const activeId = state.activeTabId || state.activeEssayId;
+  el.innerHTML = tabs
+    .map((tab) => {
+      const active = tab.id === activeId;
+      return `<div class="tab ${active ? 'active' : ''} ${tab.kind === 'library' ? 'tab-library' : ''}" data-tab-id="${escapeAttr(
+        tab.id
+      )}" data-tab-kind="${tab.kind}" role="tab" aria-selected="${active}" tabindex="${active ? '0' : '-1'}">
+          ${tab.icon}
+          <span class="tab-name">${escapeHtml(tab.label)}</span>
+          <button class="tab-close" data-close-id="${escapeAttr(tab.id)}" title="Fechar" aria-label="Fechar ${escapeAttr(
+            tab.label
+          )}">${icons.close}</button>
         </div>`;
     })
     .join('');
@@ -1323,20 +1544,37 @@ function renderTabs() {
 function renderToolbar() {
   syncToolbar();
   const essay = activeEssay();
+  const libraryActive = isLibraryActive();
   const verifyBtn = $('verifyBtn');
-  if (verifyBtn) verifyBtn.disabled = !essay || busy.verify;
+  if (verifyBtn) {
+    verifyBtn.classList.toggle('hidden', libraryActive);
+    verifyBtn.disabled = libraryActive || !essay || busy.verify;
+  }
 }
 
 function syncToolbar() {
-  const essay = activeEssay();
-  const stageSelect = $('stageSelect');
+  // O formato e o tema são definidos apenas na janela de criação.
+}
 
-  if (stageSelect && stageSelect.options.length === 0) {
-    stageSelect.innerHTML = STAGES.map(
-      (stage) => `<option value="${stage.id}">${escapeHtml(stage.label)}</option>`
-    ).join('');
+function renderEssayContext() {
+  const el = $('essayContext');
+  if (!el) return;
+  const essay = activeEssay();
+  if (!essay || isLibraryActive()) {
+    el.classList.add('hidden');
+    el.innerHTML = '';
+    el.removeAttribute('title');
+    return;
   }
-  if (stageSelect) stageSelect.value = essay?.stage || 'completa';
+  const formato = stageLabel(essay.stage || 'completa');
+  const tema = essay.theme || 'Tema livre ENEM';
+  el.classList.remove('hidden');
+  el.title = `Formato: ${formato} · Tema: ${tema}`;
+  el.innerHTML = `<span class="essay-context-item"><span class="essay-context-label">Formato</span><span class="essay-context-value">${escapeHtml(
+    formato
+  )}</span></span><span class="essay-context-sep">·</span><span class="essay-context-item essay-context-theme"><span class="essay-context-label">Tema</span><span class="essay-context-value">${escapeHtml(
+    tema
+  )}</span></span>`;
 }
 
 function createNewEssay(options = {}) {
@@ -1344,6 +1582,7 @@ function createNewEssay(options = {}) {
   state.essays.unshift(essay);
   state.openEssayIds.push(essay.id);
   state.activeEssayId = essay.id;
+  state.activeTabId = essay.id;
   resetCoachState();
   syncEditor();
   renderAll();
@@ -1357,6 +1596,7 @@ function activateEssay(id) {
   if (!essay) return;
   if (!state.openEssayIds.includes(id)) state.openEssayIds.push(id);
   state.activeEssayId = id;
+  state.activeTabId = id;
   resetCoachState();
   syncEditor();
   renderAll();
@@ -1364,14 +1604,73 @@ function activateEssay(id) {
   window.setTimeout(() => editor?.focusLine(1), 60);
 }
 
+function openLibraryArticle(id, { reveal = false } = {}) {
+  const article = getLibraryArticle(id);
+  if (!article) return;
+  if (!Array.isArray(state.openLibraryIds)) state.openLibraryIds = [];
+  if (!state.openLibraryIds.includes(article.id)) state.openLibraryIds.push(article.id);
+  state.activeTabId = libraryTabId(article.id);
+  if (reveal) {
+    state.ui.view = 'library';
+    applySidebarView();
+  }
+  renderAll();
+  persist();
+}
+
+function activateTab(id) {
+  if (isLibraryTab(id)) {
+    openLibraryArticle(id.slice('library:'.length));
+    return;
+  }
+  activateEssay(id);
+}
+
+function openVisibleTabIds() {
+  return [
+    ...state.openEssayIds,
+    ...(state.openLibraryIds || []).map((id) => libraryTabId(id))
+  ];
+}
+
 function closeTab(id) {
-  const index = state.openEssayIds.indexOf(id);
-  if (index === -1) return;
-  state.openEssayIds.splice(index, 1);
-  if (state.activeEssayId === id) {
+  const library = isLibraryTab(id);
+  let index;
+  if (library) {
+    const articleId = id.slice('library:'.length);
+    index = (state.openLibraryIds || []).indexOf(articleId);
+    if (index === -1) return;
+    state.openLibraryIds.splice(index, 1);
+  } else {
+    index = state.openEssayIds.indexOf(id);
+    if (index === -1) return;
+    state.openEssayIds.splice(index, 1);
+  }
+
+  const wasActiveTab = state.activeTabId === id;
+  const wasActiveEssay = !library && state.activeEssayId === id;
+  if (wasActiveEssay) {
     state.activeEssayId = state.openEssayIds[state.openEssayIds.length - 1] || null;
-    resetCoachState();
-    syncEditor();
+  }
+  if (wasActiveTab) {
+    const remaining = openVisibleTabIds();
+    const next = remaining[remaining.length - 1] || null;
+    state.activeTabId = next;
+    if (next && !isLibraryTab(next)) {
+      state.activeEssayId = next;
+    } else if (!next && !state.openEssayIds.length) {
+      state.activeEssayId = null;
+    }
+  }
+
+  if (wasActiveTab || wasActiveEssay) {
+    if (wasActiveEssay) resetCoachState();
+    if (isLibraryTab(state.activeTabId)) {
+      updateEditorVisibility();
+    } else {
+      resetCoachState();
+      syncEditor();
+    }
   }
   renderAll();
   persist();
@@ -1386,14 +1685,26 @@ function deleteEssay(id) {
     confirmLabel: 'Excluir',
     danger: true,
     onConfirm: () => {
+      const wasActiveEssay = state.activeEssayId === id;
       state.essays = state.essays.filter((e) => e.id !== id);
       state.openEssayIds = state.openEssayIds.filter((openId) => openId !== id);
       delete state.chatByEssay[id];
-      if (state.activeEssayId === id) {
+      if (wasActiveEssay) {
         state.activeEssayId = state.openEssayIds[state.openEssayIds.length - 1] || null;
         resetCoachState();
       }
-      syncEditor();
+      if (state.activeTabId === id) {
+        const remaining = openVisibleTabIds();
+        const next = remaining[remaining.length - 1] || null;
+        state.activeTabId = next;
+        if (next && !isLibraryTab(next)) state.activeEssayId = next;
+        else if (!next && !state.openEssayIds.length) state.activeEssayId = null;
+      }
+      if (isLibraryTab(state.activeTabId)) {
+        updateEditorVisibility();
+      } else {
+        syncEditor();
+      }
       renderAll();
       persist();
       toast('Redação excluída.', 'success');
@@ -1416,6 +1727,9 @@ function syncEditor() {
   updateEditorVisibility();
   if (minimapEl() && editor?.engine === 'monaco') minimapEl().classList.add('hidden');
 
+  window.clearTimeout(liveTutorTimer);
+  liveTutorTimer = null;
+  activeLiveTutorKey = '';
   if (!editor) {
     renderTutorLive();
     if (splitOpen) scheduleSplitRender();
@@ -1437,6 +1751,44 @@ function minimapEl() {
 /* Editor                                                              */
 /* ------------------------------------------------------------------ */
 
+function clearLiveTutorIfFixed(text) {
+  if (!editor || !activeLiveTutorKey) return;
+  const problem = currentProblems.find(
+    (item) => liveTutorProblemKey(item) === activeLiveTutorKey
+  );
+  const info = problem ? findTrechoRange(text, problem.trecho, { line: problem.line }) : null;
+  if (!problem || !info) {
+    editor.clearLiveTutor?.();
+    activeLiveTutorKey = '';
+  }
+}
+
+function scheduleLiveTutorCheck({ immediate = false } = {}) {
+  window.clearTimeout(liveTutorTimer);
+  liveTutorTimer = null;
+  const essay = activeEssay();
+  if (!essay || isLibraryActive()) return;
+  if (immediate) {
+    refreshProblems();
+    return;
+  }
+  if (!state.settings.liveCoach && !state.settings.liveAi) return;
+  const text = editor?.getValue?.() ?? essay.text ?? '';
+  const offset = editor?.getCursorOffset?.();
+  const plan = planLiveTutorCheck({
+    text,
+    offset: Number.isFinite(offset) ? offset : text.length,
+    composing: editor?.isComposing?.() || false
+  });
+  if (!plan.allowed) return;
+  liveTutorTimer = window.setTimeout(() => {
+    liveTutorTimer = null;
+    const current = activeEssay();
+    if (!current || isLibraryActive()) return;
+    refreshProblems();
+  }, plan.delayMs);
+}
+
 function handleEditorChange(value) {
   const essay = activeEssay();
   if (!essay) return;
@@ -1447,9 +1799,10 @@ function handleEditorChange(value) {
     currentAiCoach = null;
     currentAiCoachKey = '';
   }
+  clearLiveTutorIfFixed(value);
   renderToolbar();
-  refreshProblems();
-  scheduleCoachAi();
+  renderStatus();
+  scheduleLiveTutorCheck();
   scheduleProactiveNudge();
   scheduleSplitRender();
 }
@@ -1460,6 +1813,7 @@ function handleCursor(cursor) {
   if (wordsEl) wordsEl.textContent = `${cursor.words} palavra${cursor.words === 1 ? '' : 's'}`;
   const linesEl = $('statusLines');
   if (linesEl) linesEl.textContent = `~${cursor.lines} linha${cursor.lines === 1 ? '' : 's'}`;
+  scheduleLiveTutorCheck();
 }
 
 function focusLine(line) {
@@ -1535,6 +1889,10 @@ function resetCoachState() {
   dismissedCoachKey = null;
   lastCoachAiFingerprint = '';
   lastProactiveKey = null;
+  ignoredLiveKeys.clear();
+  activeLiveTutorKey = '';
+  window.clearTimeout(liveTutorTimer);
+  liveTutorTimer = null;
   $('coachNudge')?.classList.add('hidden');
 }
 
@@ -1588,7 +1946,7 @@ function refreshProblems() {
     }
   }
 
-  if (editor) editor.setProblems(currentProblems);
+  if (editor) editor.setProblems(currentProblems, { ignoredKeys: ignoredLiveKeys });
   renderProblems();
   renderStatus();
   renderOutline();
@@ -1895,6 +2253,7 @@ function buildTutorMessage(result, { mode = 'chat', essay = null } = {}) {
 }
 
 async function runVerify() {
+  if (isLibraryActive()) return;
   const essay = activeEssay();
   if (!essay) {
     toast('Crie uma redação antes de verificar.', 'warning');
@@ -2053,6 +2412,13 @@ function initResizer(handleId, kind) {
     if (kind === 'sidebar') state.ui.sidebarWidth = next;
     else state.ui.chatWidth = next;
     workbench.style.setProperty(cssVar, `${next}px`);
+    if (kind === 'sidebar') appliedLayoutWidths.sidebar = next;
+    else appliedLayoutWidths.chat = next;
+    updateResizeHandleAria(handle, {
+      min: limits.min,
+      max: limits.max,
+      now: next
+    });
   };
 
   const onMove = (event) => {
@@ -2075,6 +2441,7 @@ function initResizer(handleId, kind) {
   handle.addEventListener('pointerdown', (event) => {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     event.preventDefault();
+    syncLayoutPreferencesToApplied();
     startWidth = clampPanelWidth(
       kind,
       kind === 'sidebar' ? state.ui.sidebarWidth : state.ui.chatWidth
@@ -2094,16 +2461,29 @@ function initResizer(handleId, kind) {
   });
 
   handle.addEventListener('dblclick', () => {
+    syncLayoutPreferencesToApplied();
     applyWidth(clampPanelWidth(kind, limits.default));
+    applyLayoutWidths();
     persist();
   });
 
   handle.addEventListener('keydown', (event) => {
+    if (event.key === 'Home') {
+      event.preventDefault();
+      syncLayoutPreferencesToApplied();
+      applyWidth(clampPanelWidth(kind, limits.default));
+      applyLayoutWidths();
+      persist();
+      return;
+    }
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
     event.preventDefault();
+    syncLayoutPreferencesToApplied();
     const step = event.shiftKey ? 48 : 16;
     const current =
-      kind === 'sidebar' ? Number(state.ui.sidebarWidth) || limits.default : Number(state.ui.chatWidth) || limits.default;
+      kind === 'sidebar'
+        ? appliedLayoutWidths.sidebar
+        : appliedLayoutWidths.chat;
     const grow = kind === 'sidebar' ? event.key === 'ArrowRight' : event.key === 'ArrowLeft';
     applyWidth(clampPanelWidth(kind, current + (grow ? step : -step)));
     applyLayoutWidths();
@@ -2126,9 +2506,9 @@ function renderChat() {
 
   if (messages.length === 0) {
     container.innerHTML = `<div class="chat-welcome">
-        <strong>Seu copiloto socrático</strong>
-        Eu não escrevo a redação por você. Faço perguntas, aponto linhas e mostro onde estão os pontos perdidos.
-        <br><br>Comece contando o que está travando: tese, repertório, argumento ou conclusão.
+        <strong>Pergunte ao tutor</strong>
+        O chat serve para você perguntar e o tutor responder sobre a redação aberta e o trecho em foco.
+        <br><br>O tutor não escreve o texto por você: ele explica, questiona e aponta o próximo passo.
       </div>`;
   } else {
     container.innerHTML = messages
@@ -2156,37 +2536,29 @@ function renderChat() {
   }
 
   container.scrollTop = container.scrollHeight;
-  renderSuggestions();
 }
 
-function renderSuggestions() {
-  const el = $('chatSuggestions');
-  if (!el) return;
+function getChatEditorContext() {
   const essay = activeEssay();
-  const stage = essay?.stage || 'completa';
-  const level = state.profile?.level || 'intermediario';
-
-  let suggestions;
-  if (level === 'iniciante' && (!essay || countWords(essay.text) < 25)) {
-    suggestions = [
-      'Quero começar do zero',
-      'Como é a estrutura de 4 parágrafos?',
-      'Como faço a tese da introdução?',
-      'O que é repertório legitimado?'
-    ];
-  } else if (stage === 'introducao') {
-    suggestions = ['Minha tese tem dois eixos?', 'Que repertório combina com o tema?', 'Como contextualizar sem clichê?'];
-  } else if (stage === 'desenvolvimento') {
-    suggestions = ['Meu argumento tem causa e consequência?', 'Como usar repertório de forma produtiva?', 'Meu D2 está repetindo o D1?'];
-  } else if (stage === 'conclusao') {
-    suggestions = ['Quais são os 5 elementos da C5?', 'Minha proposta está completa?', 'Como retomar a tese no final?'];
-  } else {
-    suggestions = ['Como começo a introdução?', 'Meu D2 está fraco?', 'Como fechar a conclusão com C5?'];
+  const text = editor?.getValue?.() ?? essay?.text ?? '';
+  const selection = String(editor?.getSelectionText?.() || '')
+    .trim()
+    .slice(0, 600);
+  const currentLine = String(editor?.getCurrentLineText?.() || '')
+    .trim()
+    .slice(0, 500);
+  let activeTrecho = '';
+  let activeLine = null;
+  if (activeLiveTutorKey) {
+    const problem = currentProblems.find(
+      (item) => liveTutorProblemKey(item) === activeLiveTutorKey
+    );
+    if (problem?.trecho) {
+      activeTrecho = String(problem.trecho).trim().slice(0, 600);
+      activeLine = Number(problem.line) || null;
+    }
   }
-
-  el.innerHTML = suggestions
-    .map((s) => `<button class="suggestion-chip" data-suggestion="${escapeAttr(s)}">${escapeHtml(s)}</button>`)
-    .join('');
+  return { text, selection, currentLine, activeTrecho, activeLine };
 }
 
 async function sendChatMessage(rawText, { mode = 'chat', display = null, silent = false } = {}) {
@@ -2198,6 +2570,7 @@ async function sendChatMessage(rawText, { mode = 'chat', display = null, silent 
   }
 
   const essay = ensureEssay();
+  const context = getChatEditorContext();
   const now = new Date().toISOString();
 
   pushChat(state, essay.id, {
@@ -2222,8 +2595,12 @@ async function sendChatMessage(rawText, { mode = 'chat', display = null, silent 
       themeId: essay.themeId || null,
       tema: essay.theme,
       etapa: essay.stage,
-      essayText: essay.text,
+      essayText: context.text || essay.text,
       question: text,
+      currentLine: context.currentLine,
+      selection: context.selection,
+      activeTrecho: context.activeTrecho,
+      activeLine: context.activeLine,
       history: buildHistory(essay).slice(0, -1),
       provider: state.settings.provider || undefined,
       model: state.settings.model || undefined,
@@ -2268,6 +2645,42 @@ async function sendChatMessage(rawText, { mode = 'chat', display = null, silent 
     renderToolbar();
     persist();
   }
+}
+
+function startNewConversation() {
+  const essay = activeEssay();
+  if (!essay) {
+    toast('Abra uma redação para iniciar uma conversa.', 'warning');
+    return;
+  }
+  if (busy.chat) {
+    toast('Aguarde a resposta do tutor antes de iniciar outra conversa.', 'warning');
+    return;
+  }
+  const startFresh = () => {
+    clearChat(state, essay.id);
+    // Também abre uma nova sessão no servidor para não puxar histórico antigo.
+    essay.sessionId = null;
+    const input = $('chatInput');
+    if (input) {
+      input.value = '';
+      input.style.height = 'auto';
+    }
+    renderChat();
+    persist();
+    window.setTimeout(() => $('chatInput')?.focus(), 40);
+    toast('Nova conversa iniciada.', 'success');
+  };
+  if (getChat(state, essay.id).length === 0) {
+    startFresh();
+    return;
+  }
+  confirmDialog({
+    title: 'Nova conversa',
+    message: 'Limpar o histórico de chat deste arquivo? O texto da redação não será alterado.',
+    confirmLabel: 'Iniciar nova conversa',
+    onConfirm: startFresh
+  });
 }
 
 function handleChatSend() {
@@ -2776,21 +3189,22 @@ async function openDashboard() {
 /* ------------------------------------------------------------------ */
 
 function clampPanelHeight(value) {
-  const editorArea = $('editorArea');
-  const fallback =
-    Number.isFinite(Number(value)) && Number(value) > 0 ? Number(value) : PANEL_LIMITS.default;
-  if (!editorArea) return Math.max(PANEL_LIMITS.min, Math.min(PANEL_LIMITS.max, Math.round(fallback)));
-  const available = editorArea.clientHeight - PANEL_LIMITS.minEditorHeight;
-  const max = Math.max(PANEL_LIMITS.min, Math.min(PANEL_LIMITS.max, available));
-  return Math.max(PANEL_LIMITS.min, Math.min(max, Math.round(fallback)));
+  return clampPanelHeightValue(value, {
+    editorAreaHeight: $('editorArea')?.clientHeight || 0,
+    minEditorHeight: PANEL_LIMITS.minEditorHeight
+  });
 }
 
 function applyPanelHeight() {
   const panel = $('bottomPanel');
   if (!panel) return;
   const height = clampPanelHeight(state.ui.panelHeight);
-  state.ui.panelHeight = height;
   panel.style.setProperty('--panel-height', `${height}px`);
+  updateResizeHandleAria($('panelResize'), {
+    min: PANEL_LIMITS.min,
+    max: PANEL_LIMITS.max,
+    now: height
+  });
 }
 
 function syncPanelChrome() {
@@ -2862,6 +3276,11 @@ function initPanelResizer() {
     const height = clampPanelHeight(next);
     state.ui.panelHeight = height;
     panel.style.setProperty('--panel-height', `${height}px`);
+    updateResizeHandleAria(handle, {
+      min: PANEL_LIMITS.min,
+      max: PANEL_LIMITS.max,
+      now: height
+    });
   };
 
   const onMove = (event) => {
@@ -2901,15 +3320,24 @@ function initPanelResizer() {
 
   handle.addEventListener('dblclick', () => {
     applyHeight(PANEL_LIMITS.default);
+    applyPanelHeight();
     persist();
   });
 
   handle.addEventListener('keydown', (event) => {
+    if (event.key === 'Home') {
+      event.preventDefault();
+      applyHeight(PANEL_LIMITS.default);
+      applyPanelHeight();
+      persist();
+      return;
+    }
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
     event.preventDefault();
     const step = event.shiftKey ? 48 : 16;
     const current = clampPanelHeight(state.ui.panelHeight);
     applyHeight(current + (event.key === 'ArrowUp' ? step : -step));
+    applyPanelHeight();
     persist();
   });
 }
@@ -3008,10 +3436,12 @@ function openViewModal(view, { toggle = false } = {}) {
       }
       $('viewDock')?.appendChild(section);
       if (activeViewModal?.view === view) activeViewModal = null;
+      updateActivityBar();
     }
   });
   handle.overlay.classList.add('view-modal-shell');
   activeViewModal = { view, close: handle.close };
+  updateActivityBar();
 }
 
 function setView(view, { forceOpen = false } = {}) {
@@ -3019,31 +3449,23 @@ function setView(view, { forceOpen = false } = {}) {
     openChat();
     return;
   }
-  if (view === 'explorer' || view === 'themes') {
-    const workbench = $('workbench');
-    if (!workbench) return;
-    if (window.innerWidth <= 980) {
-      workbench.classList.add('mobile-sidebar');
-      if (state.ui.chatOpen) {
-        state.ui.chatOpen = false;
-        workbench.classList.add('chat-closed');
-      }
-    } else {
-      workbench.classList.remove('mobile-sidebar');
-      state.ui.sidebarCollapsed = false;
-      workbench.classList.remove('sidebar-collapsed');
-      applyLayoutWidths();
-    }
-    updateLayoutButtons();
-    if (view === 'themes') {
-      window.setTimeout(() => {
-        document.querySelector('.sidebar-header-theme')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
-      }, 30);
-    }
-    persist();
+  if (view === 'explorer' || view === 'library') {
+    showSidebarView(view);
     return;
   }
   openViewModal(view, { toggle: !forceOpen });
+}
+
+function handleActivityClick(button) {
+  const activity = button?.dataset?.activity;
+  if (!activity) return;
+  if (activity === 'explorer' || activity === 'library') {
+    toggleSidebarView(activity);
+    return;
+  }
+  if (activity === 'profile' || activity === 'settings') {
+    setView(activity);
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -3062,7 +3484,7 @@ function commandList() {
     { id: 'settings', label: 'Configurações', hint: 'Ctrl+,', run: () => setView('settings', { forceOpen: true }) },
     { id: 'profile', label: 'Perfil e conta', hint: '', run: () => setView('profile', { forceOpen: true }) },
     { id: 'explorer', label: 'Explorador de redações', hint: 'Ctrl+Shift+E', run: () => setView('explorer', { forceOpen: true }) },
-    { id: 'themes', label: 'Temas ENEM', hint: '', run: () => setView('themes', { forceOpen: true }) },
+    { id: 'library', label: 'Abrir biblioteca de redação', hint: '', run: () => setView('library', { forceOpen: true }) },
     { id: 'stats', label: 'Estatísticas locais', hint: '', run: () => setView('stats', { forceOpen: true }) },
     { id: 'search', label: 'Pesquisar em todas as redações', hint: 'Ctrl+Shift+F', run: focusGlobalSearch },
     { id: 'outline', label: 'Estrutura da redação', hint: 'Ctrl+Shift+O', run: () => setView('outline', { forceOpen: true }) },
@@ -3191,11 +3613,11 @@ function openMenu(button) {
     ],
     view: [
       ['explorer', 'Explorador', 'Ctrl+Shift+E'],
+      ['library', 'Biblioteca', ''],
       ['search', 'Pesquisar em redações', 'Ctrl+Shift+F'],
       ['outline', 'Estrutura da redação', 'Ctrl+Shift+O'],
       ['history', 'Histórico de versões', ''],
       ['extensions', 'Extensões e repertórios', ''],
-      ['themes', 'Temas ENEM', ''],
       ['stats', 'Estatísticas', ''],
       [null],
       ['terminal', 'Console', ''],
@@ -3251,16 +3673,6 @@ function closeMenus() {
     dropdown.innerHTML = '';
   }
   document.querySelectorAll('.menu-btn.open').forEach((button) => button.classList.remove('open'));
-  closeTutorMenu();
-}
-
-function closeTutorMenu() {
-  $('tutorMenu')?.classList.add('hidden');
-  const button = $('tutorMenuBtn');
-  if (button) {
-    button.classList.remove('active');
-    button.setAttribute('aria-expanded', 'false');
-  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -3351,35 +3763,6 @@ function openNewEssayModal(preset = {}) {
   });
 }
 
-function applyTheme(theme) {
-  const essay = activeEssay();
-  if (!essay) {
-    createNewEssay({ theme: theme.titulo, themeId: theme.id, stage: 'completa' });
-    return;
-  }
-  const wasEmpty = !String(essay.text || '').trim();
-  essay.theme = theme.titulo;
-  essay.themeId = theme.id;
-  essay.title = theme.titulo;
-  if (wasEmpty) {
-    essay.fileName = uniqueFileName(state.essays, `${slugify(theme.titulo)}.enem`, essay.id);
-  }
-  touchEssay(essay);
-  renderAll();
-  persist();
-  toast(`Tema aplicado ao arquivo atual.`, 'success');
-}
-
-function applyCustomTheme(title) {
-  const clean = String(title || '').trim();
-  if (!clean) {
-    toast('Digite um tema personalizado.', 'warning');
-    return;
-  }
-  applyTheme({ id: null, titulo: clean });
-  $('customThemeInput').value = '';
-}
-
 function editProfile() {
   const profile = state.profile;
   if (!profile) return;
@@ -3447,6 +3830,7 @@ function showShortcuts() {
         <tr><td>Pesquisar em redações</td><td><span class="shortcut-key">Ctrl</span> + <span class="shortcut-key">Shift</span> + <span class="shortcut-key">F</span></td></tr>
         <tr><td>Estrutura da redação</td><td><span class="shortcut-key">Ctrl</span> + <span class="shortcut-key">Shift</span> + <span class="shortcut-key">O</span></td></tr>
         <tr><td>Explorador</td><td><span class="shortcut-key">Ctrl</span> + <span class="shortcut-key">Shift</span> + <span class="shortcut-key">E</span></td></tr>
+        <tr><td>Biblioteca (pela barra de atividades)</td><td>Clique no ícone de livro</td></tr>
         <tr><td>Localizar / substituir</td><td><span class="shortcut-key">Ctrl</span> + <span class="shortcut-key">F</span> / <span class="shortcut-key">Ctrl</span> + <span class="shortcut-key">H</span></td></tr>
         <tr><td>Visualização dividida</td><td><span class="shortcut-key">Ctrl</span> + <span class="shortcut-key">\</span></td></tr>
         <tr><td>Modo foco</td><td><span class="shortcut-key">Ctrl</span> + <span class="shortcut-key">K</span>, <span class="shortcut-key">Z</span></td></tr>
@@ -4002,69 +4386,84 @@ function activeCoachData() {
 }
 
 function renderTutorLive() {
-  const box = $('tutorLive');
-  if (!box) return;
   const essay = activeEssay();
-  if (!essay || (!state.settings.liveCoach && !state.settings.liveAi)) {
-    box.classList.add('hidden');
+  if (!editor) return;
+  const enabled = Boolean(state.settings.liveCoach || state.settings.liveAi);
+  if (!essay || !enabled || isLibraryActive()) {
+    editor.clearLiveTutor?.();
+    activeLiveTutorKey = '';
     return;
   }
-  const coach = activeCoachData();
-  if (!coach) {
-    box.classList.add('hidden');
+  const text = essay.text || '';
+  let cursorOffset = editor.getCursorOffset?.();
+  if (!Number.isFinite(cursorOffset)) cursorOffset = text.length;
+  const selected = selectLiveTutorProblem({
+    problems: currentProblems,
+    text,
+    cursorOffset,
+    ignoredKeys: ignoredLiveKeys,
+    visibleRange: editor.getVisibleLineRange?.() || null,
+    level: state.profile?.level || 'intermediario'
+  });
+  if (!selected) {
+    editor.clearLiveTutor?.();
+    activeLiveTutorKey = '';
     return;
   }
-  if (dismissedCoachKey && currentCoach && dismissedCoachKey === currentCoach.key) {
-    box.classList.add('hidden');
+
+  const liveProblem = { ...selected.problem, line: selected.range.line };
+  const level = state.profile?.level || 'intermediario';
+  const helpLevel = Math.max(1, Number(state.settings.helpLevel) || 1);
+  let coach = coachForProblem(liveProblem, { level, helpLevel });
+  if (
+    currentAiCoach &&
+    currentCoach &&
+    currentAiCoachKey === currentCoach.key &&
+    currentCoach.code === liveProblem.code &&
+    Number(currentCoach.line) === Number(liveProblem.line)
+  ) {
+    coach = {
+      ...coach,
+      headline: currentAiCoach.headline || coach.headline,
+      questions:
+        Array.isArray(currentAiCoach.questions) && currentAiCoach.questions.length
+          ? currentAiCoach.questions
+          : coach.questions,
+      hint: currentAiCoach.hint || coach.hint,
+      task: currentAiCoach.task || coach.task
+    };
+  }
+  const card = buildLiveTutorCard({ problem: liveProblem, coach, line: selected.range.line });
+  if (!card) {
+    editor.clearLiveTutor?.();
+    activeLiveTutorKey = '';
     return;
   }
-  box.classList.remove('hidden');
-  box.dataset.line = coach.line ? String(coach.line) : '';
-  box.dataset.focus = coach.focus || 'GERAL';
-  const title = $('tutorLiveTitle');
-  const focus = $('tutorLiveFocus');
-  const headline = $('tutorLiveHeadline');
-  const message = $('tutorLiveMessage');
-  const question = $('tutorLiveQuestion');
-  const goBtn = $('tutorLiveGoBtn');
-  if (title) title.textContent = 'Tutor ao vivo';
-  if (focus) {
-    focus.textContent = `${coach.focus || 'GERAL'}${coach.line ? ` · Ln ${coach.line}` : ''}`;
+
+  // Enquanto o mesmo aviso está ativo (inclusive escondido com Esc), apenas
+  // atualizamos o conteúdo, sem reabrir nem mover o cursor.
+  if (selected.key === activeLiveTutorKey) {
+    editor.updateLiveTutorCard?.(card);
+    return;
   }
-  if (headline) headline.textContent = coach.headline || 'Vamos revisar este trecho';
-  if (message) {
-    const baseMessage = coach.message || '';
-    const quoteText = String(coach.trecho || '').trim();
-    const hasQuote =
-      !quoteText || baseMessage.toLowerCase().includes(quoteText.toLowerCase());
-    message.textContent = hasQuote
-      ? baseMessage
-      : `No trecho “${quoteText}”: ${baseMessage}`;
-  }
-  if (question) {
-    const questions = Array.isArray(coach.questions) ? coach.questions.slice(0, 2) : [];
-    const extra = [];
-    if (coach.hint) extra.push(`<div class="tutor-live-hint"><strong>Pista:</strong> ${escapeHtml(coach.hint)}</div>`);
-    if (coach.task) extra.push(`<div class="tutor-live-task"><strong>Microtarefa:</strong> ${escapeHtml(coach.task)}</div>`);
-    question.innerHTML =
-      questions.map((item) => `<div class="tutor-live-q">${escapeHtml(item)}</div>`).join('') + extra.join('');
-  }
-  if (goBtn) goBtn.disabled = !coach.line;
+  const shown = editor.setLiveTutor?.({
+    key: selected.key,
+    problem: liveProblem,
+    card
+  });
+  activeLiveTutorKey = shown ? selected.key : '';
 }
 
-function askCoachInChat() {
-  const essay = activeEssay();
-  if (!essay) return;
-  const coach = activeCoachData();
-  if (!coach) {
-    toast('O tutor ainda não tem uma intervenção para este texto.', 'info');
-    return;
-  }
-  const question = coach.questions?.[0] || coach.message || 'O que posso melhorar agora?';
-  const meta = `${coach.focus || 'GERAL'}${coach.line ? ` · Ln ${coach.line}` : ''}`;
-  const prompt = `Sobre "${coach.headline || 'meu texto'}" (${meta}): ${question}`;
+function askLiveTutorInChat(problem, fallbackLine = 1) {
+  if (!problem) return;
+  const trecho = String(problem.trecho || '').trim();
+  const focus = problem.competencia || 'GERAL';
+  const line = Number(problem.line) || fallbackLine;
+  const prompt = trecho
+    ? `Pode me explicar o trecho “${trecho}” (${focus}) e como melhorá-lo?`
+    : `Pode me explicar o ponto indicado na linha ${line} (${focus}) e como melhorá-lo?`;
   openChat();
-  sendChatMessage(prompt, { display: question });
+  sendChatMessage(prompt, { display: prompt });
 }
 
 function scheduleCoachAi() {
@@ -4181,183 +4580,70 @@ function showProactiveNudge() {
   nudgeHideTimer = window.setTimeout(() => nudge.classList.add('hidden'), 22000);
 }
 
-function pushLocalAssistantMessage(essay, userLabel, content) {
-  const now = new Date().toISOString();
-  if (userLabel) {
-    pushChat(state, essay.id, {
-      id: uid('msg'),
-      role: 'user',
-      content: userLabel,
-      at: now
+function findLiveProblemForPayload(payload = {}) {
+  const line = Number(payload.line) || null;
+  const key = payload.key ? String(payload.key) : '';
+  if (key) {
+    const byKey = currentProblems.find((item) => liveTutorProblemKey(item) === key);
+    if (byKey) return byKey;
+  }
+  if (payload.problemId) {
+    const byId = currentProblems.find((item) => item.id && item.id === payload.problemId);
+    if (byId) return byId;
+  }
+  const trecho = String(payload.trecho || '')
+    .trim()
+    .toLowerCase();
+  if (trecho) {
+    const byTrecho = currentProblems.find((item) => {
+      if (!item.trecho) return false;
+      if (String(item.trecho).trim().toLowerCase() !== trecho) return false;
+      if (payload.code && item.code !== payload.code) return false;
+      if (line && Number(item.line) !== line) return false;
+      return true;
     });
+    if (byTrecho) return byTrecho;
   }
-  pushChat(state, essay.id, {
-    id: uid('msg'),
-    role: 'assistant',
-    content,
-    at: new Date().toISOString(),
-    kind: 'coach',
-    provider: 'local',
-    model: 'tutor local'
-  });
-}
-
-function quickReplyContent(kind, essay) {
+  if (payload.code) {
+    const byCode = currentProblems.find((item) => item.code === payload.code && Number(item.line) === line);
+    if (byCode) return byCode;
+  }
   const level = state.profile?.level || 'intermediario';
-  const helpLevel = Math.max(2, Number(state.settings.helpLevel) || 1);
-  const problems = currentProblems || [];
-  const structure = currentStructure || analyzeStructure(essay.text || '', essay.stage);
-  const topProblem = pickFocusProblem(problems, level);
-
-  if (kind === 'hint') {
-    const coach = topProblem
-      ? coachForProblem(topProblem, { level, helpLevel })
-      : currentCoach
-        ? { ...currentCoach, hint: currentCoach.hint || currentCoach.message }
-        : null;
-    if (!coach) return '**Pista:** continue desenvolvendo o parágrafo atual com uma causa e uma consequência.';
-    const parts = [];
-    if (coach.headline) parts.push(`**${coach.headline}**`);
-    if (coach.message) parts.push(coach.message);
-    if (coach.hint) parts.push(`**Pista:** ${coach.hint}`);
-    if (coach.task) parts.push(`**Microtarefa:** ${coach.task}`);
-    const question = coach.questions?.[0];
-    if (question) parts.push(`**Pergunta:** ${question}`);
-    return parts.join('\n\n');
-  }
-
-  if (kind === 'paragraph') {
-    const paragraphs = structure.paragraphs || [];
-    if (paragraphs.length === 0) {
-      return 'Ainda não há parágrafos para revisar. Comece pela introdução: repertório + contextualização + tese.';
-    }
-    const cursorLine = lastCursor?.line || 1;
-    const paragraph =
-      paragraphs.find((item) => cursorLine >= item.startLine && cursorLine <= item.endLine) ||
-      paragraphs[paragraphs.length - 1];
-    const paragraphProblems = problems.filter(
-      (problem) => problem.line && problem.line >= paragraph.startLine && problem.line <= paragraph.endLine
+  if (line) {
+    const byLine = currentProblems.find(
+      (item) => Number(item.line) === line && (!payload.code || item.code === payload.code)
     );
-    const parts = [
-      `**${paragraph.roleLabel} (Ln ${paragraph.startLine}–${paragraph.endLine})** — ${paragraph.words} palavras, ~${paragraph.estimatedLines} linhas.`,
-      paragraph.preview ? `Primeira frase: “${paragraph.preview}”` : ''
-    ];
-    if (paragraph.role === 'introducao') {
-      parts.push(
-        paragraph.hasThesis
-          ? 'A introdução já sinaliza uma tese. Verifique se ela tem dois eixos claros.'
-          : 'A introdução ainda não fecha uma tese explícita com posição + dois eixos.'
-      );
-    }
-    if (paragraph.hasRepertoire) parts.push('Há repertório sociocultural neste parágrafo: explique o que ele revela sobre o problema.');
-    const strongest = pickFocusProblem(paragraphProblems, level) || paragraphProblems[0];
-    if (strongest) {
-      const coach = coachForProblem(strongest, { level, helpLevel });
-      if (coach) {
-        parts.push(`**Ponto prioritário:** ${coach.headline}`);
-        if (coach.message) parts.push(coach.message);
-        if (coach.hint) parts.push(`**Pista:** ${coach.hint}`);
-        if (coach.task) parts.push(`**Microtarefa:** ${coach.task}`);
-        const question = coach.questions?.[0];
-        if (question) parts.push(`**Pergunta:** ${question}`);
-      }
-    } else {
-      parts.push(
-        'O parágrafo está bom: não encontrei problemas graves neste bloco. O próximo passo é aprofundar a análise com causa e consequência.'
-      );
-      parts.push('**Pergunta:** qual é a causa mais profunda do que você afirmou neste parágrafo?');
-    }
-    return parts.filter(Boolean).join('\n\n');
+    if (byLine) return byLine;
   }
-
-  if (kind === 'thesis') {
-    const intro =
-      (structure.paragraphs || []).find((item) => item.role === 'introducao') ||
-      (structure.paragraphs || [])[0] ||
-      null;
-    if (!intro || !String(intro.text || '').trim()) {
-      return '**Ainda não há introdução para testar.**\n\n**Pergunta:** em uma frase, qual é a sua posição sobre o tema?\n\n**Microtarefa:** escreva uma tese com posição + dois eixos.';
-    }
-    if (intro.hasThesis) {
-      return [
-        '**Sua introdução já sinaliza uma tese.**',
-        'Agora teste se ela tem dois eixos que aparecem de verdade nos desenvolvimentos: se não aparecerem, a tese fica solta.',
-        `**Pergunta:** quais são os dois eixos que você anunciou e em qual parágrafo cada um é defendido?`,
-        '**Microtarefa:** escreva ao lado de cada desenvolvimento o eixo da tese que ele defende.'
-      ].join('\n\n');
-    }
-    return [
-      '**Sua introdução ainda não fecha uma tese.**',
-      'O leitor termina o parágrafo sem saber qual é a sua posição e quais dois caminhos serão defendidos.',
-      '**Pergunta:** qual é a sua posição em uma frase e quais dois aspectos do problema você vai defender?',
-      '**Microtarefa:** reescreva apenas a última frase da introdução como uma tese com dois eixos.'
-    ].join('\n\n');
-  }
-
-  // kind === 'error'
-  if (topProblem) {
-    const coach = coachForProblem(topProblem, { level, helpLevel });
-    if (coach) {
-      return [
-        `**Erro prioritário · ${topProblem.competencia || 'GERAL'}${
-          topProblem.line ? ` · Ln ${topProblem.line}` : ''
-        }**`,
-        topProblem.message,
-        coachToText(coach)
-      ]
-        .filter(Boolean)
-        .join('\n\n');
-    }
-  }
-  if (currentCoach) {
-    return coachToText(currentCoach);
-  }
-  return '**Nenhum erro evidente agora.** Continue escrevendo e verifique com o tutor ao final para ver a nota estimada.';
-}
-
-function handleQuickAction(kind) {
-  const essay = ensureEssay();
-  const labels = {
-    error: 'Quero entender meu erro principal.',
-    hint: 'Me dê só uma pista, sem escrever por mim.',
-    paragraph: 'Revise o parágrafo onde estou.',
-    thesis: 'Teste minha tese.'
-  };
-  const content = quickReplyContent(kind, essay);
-  openChat();
-  pushLocalAssistantMessage(essay, labels[kind] || 'Ação rápida do tutor', content);
-  renderChat();
-  persist();
-  addOutput(`Ação rápida do tutor local: ${kind}.`, 'info');
+  return payload.key ? null : pickFocusProblem(currentProblems, level);
 }
 
 function handleMonacoTutorHelp(payload = {}) {
   const essay = activeEssay();
   if (!essay) return;
+  const action = payload.action || 'ask';
   const line = Number(payload.line) || lastCursor?.line || 1;
-  const level = state.profile?.level || 'intermediario';
-  const helpLevel = Math.max(2, Number(state.settings.helpLevel) || 1);
-  const problem =
-    currentProblems.find(
-      (item) => item.line === line && (!payload.code || item.code === payload.code)
-    ) ||
-    currentProblems.find((item) => item.line === line) ||
-    currentProblems.find((item) => payload.code && item.code === payload.code) ||
-    pickFocusProblem(currentProblems, level);
-  const coach = problem
-    ? coachForProblem(problem, { level, helpLevel })
-    : currentCoach;
-  const content = coach
-    ? `${problem ? `**Ln ${line} · ${problem.competencia || 'GERAL'}**\n${problem.message}\n\n` : ''}${coachToText(
-        coach
-      )}`
-    : '**Tudo certo nesta linha.** Continue desenvolvendo a ideia com uma causa e uma consequência.';
-  pushLocalAssistantMessage(essay, `Tutor, me ajude com a linha ${line}.`, content);
-  openChat();
-  renderChat();
-  persist();
-  addOutput(`Ajuda do tutor solicitada para a linha ${line}.`, 'info');
-  focusLine(line);
+  const problem = findLiveProblemForPayload(payload);
+
+  if (action === 'ignore') {
+    const key = problem ? liveTutorProblemKey(problem) : payload.key || '';
+    if (key) ignoredLiveKeys.add(String(key));
+    if (!key || key === activeLiveTutorKey) {
+      editor?.clearLiveTutor?.();
+      activeLiveTutorKey = '';
+    }
+    editor?.setProblems?.(currentProblems, { ignoredKeys: ignoredLiveKeys });
+    addOutput(`Sugestão do tutor ao vivo ignorada${key ? ` (${key})` : ''}.`, 'info');
+    return;
+  }
+
+  if (!problem) {
+    toast('Nenhum ponto do tutor ao vivo neste trecho agora.', 'info');
+    return;
+  }
+  // "Perguntar no chat" envia apenas a pergunta do aluno sobre o trecho;
+  // o diagnóstico do tutor ao vivo nunca é copiado para o chat.
+  askLiveTutorInChat(problem, line);
 }
 
 function handleNudgeClick(event) {
@@ -4379,7 +4665,6 @@ function handleNudgeClick(event) {
   } else if (action === 'dismiss') {
     nudge?.classList.add('hidden');
     if (currentCoach) dismissedCoachKey = currentCoach.key;
-    renderTutorLive();
   }
 }
 
@@ -4544,7 +4829,6 @@ function bindStaticEvents() {
   });
   document.addEventListener('click', (event) => {
     if (!event.target.closest('#menuDropdown') && !event.target.closest('.menu-btn')) closeMenus();
-    if (!event.target.closest('#tutorMenu') && !event.target.closest('#tutorMenuBtn')) closeTutorMenu();
   });
   window.addEventListener('resize', () => {
     closeMenus();
@@ -4564,13 +4848,17 @@ function bindStaticEvents() {
 
   // Layout: alternar painéis e redimensionar
   $('mobileMenuBtn')?.addEventListener('click', openPalette);
+  $('activityBar')?.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-activity]');
+    if (button) handleActivityClick(button);
+  });
   if ($('toggleExplorerBtn')) $('toggleExplorerBtn').addEventListener('click', toggleSidebar);
   if ($('toggleChatBtn')) $('toggleChatBtn').addEventListener('click', toggleChat);
   initResizer('sidebarResize', 'sidebar');
   initResizer('chatResize', 'chat');
   initPanelResizer();
 
-  // Explorador
+  // Explorador e biblioteca
   $('newEssayBtn').addEventListener('click', () => openNewEssayModal());
   $('emptyNewEssayBtn').addEventListener('click', () => openNewEssayModal());
 
@@ -4585,6 +4873,16 @@ function bindStaticEvents() {
     if (item) activateEssay(item.dataset.essayId);
   });
 
+  $('libraryList')?.addEventListener('click', (event) => {
+    const item = event.target.closest('[data-library-id]');
+    if (!item) return;
+    openLibraryArticle(item.dataset.libraryId);
+    if (window.innerWidth <= 980) {
+      $('workbench')?.classList.remove('mobile-sidebar');
+      updateLayoutButtons();
+    }
+  });
+
   $('tabs').addEventListener('click', (event) => {
     const closeButton = event.target.closest('[data-close-id]');
     if (closeButton) {
@@ -4593,35 +4891,28 @@ function bindStaticEvents() {
       return;
     }
     const tab = event.target.closest('[data-tab-id]');
-    if (tab) activateEssay(tab.dataset.tabId);
+    if (tab) activateTab(tab.dataset.tabId);
+  });
+  $('tabs').addEventListener('keydown', (event) => {
+    const tab = event.target.closest('[data-tab-id]');
+    if (!tab || event.target.closest('.tab-close')) return;
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      activateTab(tab.dataset.tabId);
+      return;
+    }
+    if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+      event.preventDefault();
+      const tabs = [...$('tabs').querySelectorAll('[data-tab-id]')];
+      const current = tabs.indexOf(tab);
+      const next = tabs[(current + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length];
+      next?.focus();
+    }
   });
 
-  // Temas
-  $('refreshThemesBtn').addEventListener('click', refreshThemes);
-  $('themeList').addEventListener('click', (event) => {
-    const card = event.target.closest('[data-theme-id]');
-    if (!card) return;
-    const id = card.dataset.themeId;
-    const theme = themes.find((t) => String(t.id ?? '') === String(id));
-    if (theme) applyTheme(theme);
-  });
-  $('applyCustomThemeBtn').addEventListener('click', () => applyCustomTheme($('customThemeInput').value));
-  $('customThemeInput').addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') applyCustomTheme($('customThemeInput').value);
-  });
   $('emptyLessonBtn').addEventListener('click', runLesson);
 
   // Toolbar
-  $('stageSelect').addEventListener('change', () => {
-    const essay = ensureEssay();
-    essay.stage = $('stageSelect').value;
-    touchEssay(essay);
-    refreshProblems();
-    renderAll();
-    persist();
-    toast(`Etapa alterada para ${stageLabel(essay.stage)}.`, 'info');
-  });
-
   $('verifyBtn').addEventListener('click', runVerify);
 
   // Chat
@@ -4643,54 +4934,8 @@ function bindStaticEvents() {
     );
   });
 
-  $('helpMoreBtn').addEventListener('click', () => {
-    const next = Math.min(4, (Number(state.settings.helpLevel) || 1) + 1);
-    state.settings.helpLevel = next;
-    if ($('helpLevelSelect')) $('helpLevelSelect').value = String(next);
-    persist();
-    sendChatMessage('Pode me dar mais ajuda sobre o ponto mais importante da minha redação agora?', {
-      mode: 'chat',
-      display: 'Pode me dar mais ajuda sobre o ponto mais importante?'
-    });
-  });
-  $('tutorMenuBtn')?.addEventListener('click', (event) => {
-    event.stopPropagation();
-    const menu = $('tutorMenu');
-    if (!menu) return;
-    const open = menu.classList.toggle('hidden') === false;
-    $('tutorMenuBtn').classList.toggle('active', open);
-    $('tutorMenuBtn').setAttribute('aria-expanded', String(open));
-  });
-  $('tutorMenu')?.addEventListener('click', (event) => {
-    const quick = event.target.closest('[data-quick]');
-    if (quick) {
-      closeTutorMenu();
-      handleQuickAction(quick.dataset.quick);
-    }
-  });
-  $('startLessonMenuBtn')?.addEventListener('click', () => {
-    closeTutorMenu();
-    runLesson();
-  });
   $('closeChatBtn').addEventListener('click', toggleChat);
-  $('newChatBtn').addEventListener('click', () => {
-    const essay = activeEssay();
-    if (!essay) {
-      toast('Abra uma redação para iniciar uma conversa.', 'warning');
-      return;
-    }
-    confirmDialog({
-      title: 'Nova conversa',
-      message: 'Limpar o histórico de chat deste arquivo? O texto da redação não será alterado.',
-      confirmLabel: 'Limpar',
-      onConfirm: () => {
-        clearChat(state, essay.id);
-        renderChat();
-        persist();
-        toast('Conversa reiniciada.', 'success');
-      }
-    });
-  });
+  $('newChatBtn').addEventListener('click', startNewConversation);
   $('chatInput').addEventListener('input', (event) => {
     const el = event.target;
     el.style.height = 'auto';
@@ -4701,14 +4946,6 @@ function bindStaticEvents() {
       event.preventDefault();
       handleChatSend();
     }
-  });
-  $('chatSuggestions').addEventListener('click', (event) => {
-    const chip = event.target.closest('[data-suggestion]');
-    if (!chip) return;
-    closeTutorMenu();
-    const text = chip.dataset.suggestion;
-    if (text === 'Quero começar do zero') runLesson();
-    else sendChatMessage(text);
   });
 
   // Painel inferior
@@ -5001,17 +5238,7 @@ function bindStaticEvents() {
     }
   });
 
-  // Tutor ao vivo e ações rápidas
-  $('tutorLiveGoBtn')?.addEventListener('click', () => {
-    const line = Number($('tutorLive')?.dataset.line);
-    if (line) focusLine(line);
-  });
-  $('tutorLiveAskBtn')?.addEventListener('click', () => askCoachInChat());
-  $('tutorLiveDismissBtn')?.addEventListener('click', () => {
-    if (currentCoach) dismissedCoachKey = currentCoach.key;
-    $('coachNudge')?.classList.add('hidden');
-    renderTutorLive();
-  });
+  // Tutor ao vivo e ações rápidas (o tutor ao vivo fica no editor)
   $('coachNudge')?.addEventListener('click', handleNudgeClick);
 
   // Barra de localizar/substituir do editor leve

@@ -171,6 +171,10 @@ export function createTutorRouter({ config, repository }) {
         etapa = 'completa',
         essayText = '',
         question = '',
+        currentLine = '',
+        selection = '',
+        activeTrecho = '',
+        activeLine = null,
         provider: overrideProvider,
         model: overrideModel,
         recordToSheets = true,
@@ -272,7 +276,11 @@ export function createTutorRouter({ config, repository }) {
         history,
         essayText: essay,
         question,
-        etapa: scope.effectiveStage
+        etapa: scope.effectiveStage,
+        currentLine,
+        selection,
+        activeTrecho,
+        activeLine
       });
 
       // Múltiplas passadas só fazem sentido quando existe nota para comparar.
